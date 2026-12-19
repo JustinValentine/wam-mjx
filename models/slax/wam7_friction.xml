@@ -1,0 +1,150 @@
+<!-- WAM "slax", rigid drive: rigid bodies, motor rotors, viscous and dry friction, real units.
+     Written by scripts/export_mjcf.py from arms/slax, for use without wam_sim.sim.Sim: the
+     cable friction is here as MuJoCo's own dry friction (its sliding level only). -->
+<mujoco model="wam_slax">
+  <compiler angle="radian" meshdir="../meshes" autolimits="true" />
+  <visual>
+    <global offwidth="1920" offheight="1080" fovy="30" azimuth="120" elevation="-18" />
+    <quality shadowsize="4096" offsamples="4" numslices="64" numstacks="64" />
+    <headlight ambient="0.45 0.45 0.45" diffuse="0.21 0.21 0.21" specular="0.025 0.025 0.025" />
+    <map znear="0.02" zfar="60" shadowclip="3" shadowscale="0.8" haze="0.4" />
+    <rgba haze="1 1 1 1" />
+  </visual>
+  <option timestep="0.0005" integrator="Euler" gravity="0 0 -9.81">
+    <flag contact="enable" />
+  </option>
+  <default>
+    <joint damping="0" armature="0" frictionloss="0" />
+    <geom contype="0" conaffinity="0" group="1" rgba=".85 .85 .83 1" material="look_other" />
+  </default>
+  <asset>
+    <mesh name="shoulder_link_fine" file="clean/shoulder_link_fine.obj" />
+    <mesh name="shoulder_pitch_link_fine" file="clean/shoulder_pitch_link_fine.obj" />
+    <mesh name="upper_arm_link_fine" file="clean/upper_arm_link_fine.obj" />
+    <mesh name="elbow_link_fine" file="clean/elbow_link_fine.obj" />
+    <mesh name="forearm_link_fine" file="clean/forearm_link_fine.obj" />
+    <mesh name="wrist_yaw_link_fine" file="clean/wrist_yaw_link_fine.obj" />
+    <mesh name="wrist_pitch_link_fine" file="clean/wrist_pitch_link_fine.obj" />
+    <mesh name="wrist_palm_link_fine" file="clean/wrist_palm_link_fine.obj" />
+    <mesh name="base_link_fine" file="clean/base_link_fine.obj" />
+    <material name="look_shell" rgba="0.46667 0.39216 0.81176 1" metallic="0.04" roughness="0.49" specular="0.22" shininess="0.42" reflectance="0" />
+    <material name="look_joint" rgba="0.77647 0.74118 0.95294 1" metallic="0.04" roughness="0.49" specular="0.22" shininess="0.42" reflectance="0" />
+    <material name="look_wrist" rgba="0.33333 0.33333 0.5451 1" metallic="0.04" roughness="0.49" specular="0.22" shininess="0.42" reflectance="0" />
+    <material name="look_palm" rgba="1 0.76471 0.36078 1" metallic="0.04" roughness="0.49" specular="0.22" shininess="0.42" reflectance="0" />
+    <material name="look_base" rgba="0.18824 0.18824 0.34902 1" metallic="0.04" roughness="0.49" specular="0.22" shininess="0.42" reflectance="0" />
+    <material name="look_tool" rgba="0.22353 0.21569 0.37647 1" metallic="0.04" roughness="0.49" specular="0.22" shininess="0.42" reflectance="0" />
+    <material name="look_other" rgba="1 1 1 1" metallic="0" roughness="0.5" specular="0.5" shininess="0.5" reflectance="0" />
+    <texture name="look_env" type="cube" builtin="gradient" rgb1=".72 .665 .80" rgb2=".20 .16 .25" width="128" height="128" />
+    <texture name="look_sky" type="skybox" builtin="gradient" rgb1="1 1 1" rgb2="1 1 1" width="512" height="512" />
+    <material name="look_ground" rgba="1 1 1 1" metallic="0" roughness="1" specular="0" shininess="0.1" reflectance="0" emission="1" />
+    <material name="look_plinth" rgba="0.78039 0.79608 0.90196 1" metallic="0.04" roughness="0.49" specular="0.22" shininess="0.42" reflectance="0" />
+  </asset>
+  <worldbody>
+    <geom name="floor" type="plane" size="3 3 .1" rgba="0 0 0 0" contype="1" conaffinity="1" group="3" castshadow="false" />
+    <body name="base" pos="0 0 1">
+      <geom type="mesh" mesh="base_link_fine" pos="0 0 -0.346" rgba="0.18824 0.18824 0.34902 1" material="look_base" />
+      <body name="link1">
+        <joint name="j1" axis="0 0 1" range="-2.6 2.6" />
+        <inertial pos="-0.00443059560287 -0.000660033432594 -0.121890018162" mass="10.7679229452" fullinertia="0.134876906197 0.0904696818725 0.113284513773 -0.000124868427624 0.00213074097602 -0.000685545956422" />
+        <geom type="mesh" mesh="shoulder_link_fine" pos="0 0 0" quat="1 0 0 0" material="look_shell" rgba="0.46667 0.39216 0.81176 1" />
+        <body name="link2" pos="0 0 0" quat="0.707106781187 -0.707106781187 0 0">
+          <joint name="j2" axis="0 0 1" range="-2 2" frictionloss="0.120938963712" solreffriction="0.001 1" solimpfriction="0.99 0.99 0.001" />
+          <inertial pos="0.0134183174313 -0.00912064220101 0.01164944529" mass="4.86890834217" fullinertia="0.0295016475571 0.0273000736505 0.00698548026278 0.00213661095054 0.00378466949319 -0.00791775508216" />
+          <geom type="mesh" mesh="shoulder_pitch_link_fine" pos="0 0 0" quat="1 0 0 0" material="look_joint" rgba="0.77647 0.74118 0.95294 1" />
+          <body name="link3" pos="0 0 0" quat="0.707106781187 0.707106781187 0 0">
+            <joint name="j3" axis="0 0 1" range="-2.8 2.8" frictionloss="0.59270258847" solreffriction="0.001 1" solimpfriction="0.99 0.99 0.001" />
+            <inertial pos="-0.00484325806109 0.0808562124694 0.297106449908" mass="1.72974007574" fullinertia="0.10529598447 0.098042299748 0.00768571885518 -0.000776150023284 -0.00286803534694 -0.0267673449055" />
+            <geom type="mesh" mesh="upper_arm_link_fine" pos="0 0 0" quat="1 0 0 0" material="look_shell" rgba="0.46667 0.39216 0.81176 1" />
+            <body name="link4" pos="0.045 0 0.55" quat="0.707106781187 -0.707106781187 0 0">
+              <joint name="j4" axis="0 0 1" range="-0.9 3.1" />
+              <inertial pos="-0.0359643831567 -0.104984282815 -0.0594188498757" mass="2.44930905436" fullinertia="0.0114166232111 0.00924399730543 0.00231574415091 -0.000169653916539 -0.000329430898207 -0.00450071611238" />
+              <geom type="mesh" mesh="elbow_link_fine" pos="0 0 0" quat="1 0 0 0" material="look_joint" rgba="0.77647 0.74118 0.95294 1" />
+              <geom type="mesh" mesh="forearm_link_fine" pos="-0.045 -0.073 0" quat="0.707106781187 0.707106781187 0 0" material="look_shell" rgba="0.46667 0.39216 0.81176 1" />
+              <body name="link5" pos="-0.045 0 0" quat="0.707106781187 0.707106781187 0 0">
+                <joint name="j5" axis="0 0 1" range="-4.76 1.24" />
+                <inertial pos="5.483e-05 0.00148493 0.27113714" mass="0.35655692" fullinertia="0.00037112 0.00038209 0.00019434 -3e-08 8e-08 1.613e-05" />
+                <geom type="mesh" mesh="wrist_yaw_link_fine" pos="0 0 0.3" quat="1 0 0 0" material="look_wrist" rgba="0.33333 0.33333 0.5451 1" />
+                <body name="link6" pos="0 0 0.3" quat="0.707106781187 -0.707106781187 0 0">
+                  <joint name="j6" axis="0 0 1" range="-1.57 1.57" />
+                  <inertial pos="-5.923e-05 -0.02419052 -0.01686123" mass="0.40915886" fullinertia="0.00054889 0.00045133 0.00023846 1e-07 1.9e-07 4.43e-05" />
+                  <geom type="mesh" mesh="wrist_pitch_link_fine" pos="0 0 0" quat="1 0 0 0" material="look_wrist" rgba="0.33333 0.33333 0.5451 1" />
+                  <body name="link7" pos="0 0 0" quat="0.707106781187 0.707106781187 0 0">
+                    <joint name="j7" axis="0 0 1" range="-2.95 2.95" />
+                    <inertial pos="0.00014836 7.252e-05 0.05754815" mass="0.0754827" fullinertia="3.911e-05 3.877e-05 7.614e-05 1.9e-07 -1.05879118407e-22 -5.29395592034e-23" />
+                    <geom type="mesh" mesh="wrist_palm_link_fine" pos="0 0 0" quat="1 0 0 0" material="look_palm" rgba="1 0.76471 0.36078 1" />
+                    <body name="tool" pos="0 0 0.0609" quat="1 0 0 0">
+                      <inertial pos="0.00208 -0.00189 0.05725" mass="1.1827" fullinertia="0.00189232 0.00189232 0.00094616 0 0 0" />
+                      <site name="flange" size=".005" />
+                      <geom name="tool" type="cylinder" size="0.04 0.06" pos="0 0 0.06" rgba="0.22353 0.21569 0.37647 1" contype="1" conaffinity="1" group="0" material="look_tool" />
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <geom name="look_ground" type="plane" size="40 40 .1" material="look_ground" rgba="1 1 1 1" contype="0" conaffinity="0" group="1" castshadow="false" />
+    <geom name="look_edge" type="cylinder" rgba="0.18824 0.18824 0.34902 1" pos="0 0 0.624" size="0.335 0.013" material="look_base" contype="0" conaffinity="0" group="1" />
+    <geom name="look_dial" type="cylinder" rgba="0.78039 0.79608 0.90196 1" pos="0 0 0.6435" size="0.335 0.0065" material="look_plinth" contype="0" conaffinity="0" group="1" />
+    <geom name="look_seat" type="cylinder" rgba="0.18824 0.18824 0.34902 1" pos="0 0 0.6515" size="0.266 0.0015" material="look_base" contype="0" conaffinity="0" group="1" />
+    <light name="look_env" type="image" texture="look_env" intensity="16600" castshadow="false" diffuse="0 0 0" specular="0 0 0" />
+    <light name="look_0" type="directional" pos="-0.93139 -2.559 5.1434" dir="0.18628 0.51179 -0.83867" diffuse="0.53 0.53 0.53" specular="0.4 0.4 0.4" castshadow="false" bulbradius="0.5" intensity="99000" />
+    <light name="look_1" type="directional" pos="-0.074002 4.2396 3.5996" dir="0.0148 -0.84792 -0.52992" diffuse="0.235 0.235 0.235" specular="0.4 0.4 0.4" castshadow="false" bulbradius="0.5" intensity="79000" />
+    <light name="look_2" type="directional" pos="2.3492 -0.85505 5.2801" dir="-0.46985 0.17101 -0.86603" diffuse="0.07 0.07 0.07" specular="0 0 0" castshadow="false" bulbradius="0.5" />
+  </worldbody>
+  <tendon>
+    <fixed name="m1" armature="1.04529541904e-05" damping="0.0003235934341" frictionloss="0.0408357101458" solreffriction="0.001 1" solimpfriction="0.99 0.99 0.001">
+      <joint joint="j1" coef="-42" />
+    </fixed>
+    <fixed name="m2" armature="0" damping="0.000180531594257" frictionloss="0.0378114703045" solreffriction="0.001 1" solimpfriction="0.99 0.99 0.001">
+      <joint joint="j2" coef="28.25" />
+      <joint joint="j3" coef="-16.8155" />
+    </fixed>
+    <fixed name="m3" armature="0.000192150660063" damping="1.68151195546e-05" frictionloss="0.0495516083806" solreffriction="0.001 1" solimpfriction="0.99 0.99 0.001">
+      <joint joint="j2" coef="-28.25" />
+      <joint joint="j3" coef="-16.8155" />
+    </fixed>
+    <fixed name="m4" armature="0" damping="0.000413195374215" frictionloss="0.047837222377" solreffriction="0.001 1" solimpfriction="0.99 0.99 0.001">
+      <joint joint="j4" coef="-18" />
+    </fixed>
+    <fixed name="m5" armature="1e-05" damping="0">
+      <joint joint="j5" coef="9.7" />
+      <joint joint="j6" coef="-9.7" />
+    </fixed>
+    <fixed name="m6" armature="1e-05" damping="0">
+      <joint joint="j5" coef="9.7" />
+      <joint joint="j6" coef="9.7" />
+    </fixed>
+    <fixed name="m7" armature="2.3e-06" damping="0">
+      <joint joint="j7" coef="-14.93" />
+    </fixed>
+  </tendon>
+  <actuator>
+    <motor name="tau1" joint="j1" gear="1.25" />
+    <motor name="tau2" joint="j2" gear="1.25" />
+    <motor name="tau3" joint="j3" gear="1.25" />
+    <motor name="tau4" joint="j4" gear="1.25" />
+    <motor name="tau5" joint="j5" gear="1.25" />
+    <motor name="tau6" joint="j6" gear="1.25" />
+    <motor name="tau7" joint="j7" gear="1.25" />
+  </actuator>
+  <statistic meansize="0.21107521431219053" extent="2.34301102551" center="0.00358714936233 -1.92510120314e-05 1.29399999624" />
+  <custom>
+    <text name="filament.shadows.type" data="pcss" />
+    <numeric name="filament.ao.enabled" data="1" />
+    <numeric name="filament.ao.radius" data="0.1" />
+    <numeric name="filament.ao.strength" data="1.3" />
+    <numeric name="filament.bloom.enabled" data="0" />
+    <text name="filament.cg.tone_mapping" data="pbr_neutral" />
+    <numeric name="filament.cg.exposure" data="0.32" />
+    <numeric name="filament.reflections.enabled" data="0" />
+    <numeric name="filament.vignette.enabled" data="0" />
+    <numeric name="filament.cg.saturation" data="1.33" />
+    <numeric name="filament.cg.contrast" data="1.06" />
+    <numeric name="filament.clear_color" data="1 1 1 1" />
+    <numeric name="filament.shadows.map_size" data="4096" />
+    <numeric name="filament.aa.fxaa" data="1" />
+  </custom>
+</mujoco>

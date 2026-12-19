@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.DS_Store
+MUJOCO_LOG.TXT
+# built on first use
+wam_sim/native/_regressor.so
+wam_sim/native/_regressor.cpp
+wam_sim/native/_friction_ref
+wam_sim/native/_friction_ref.cpp
+ident/cable_ident/_regressor.so
+ident/cable_ident/_regressor.cpp
+look/assets/
+# generated trajectories, simulated runs and media
+experiments/out/
+examples/*/out/
+look/out/
+robot/build/
+# arm logs (large; keep them next to the arm, outside git, or attach them to a release)
+arms/*/logs/

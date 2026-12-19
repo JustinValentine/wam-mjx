@@ -1,0 +1,18 @@
+{
+  "description": "7-DOF WAM with a Barrett force/torque sensor and a Robotiq 2F-140 gripper",
+  "config": "config/follower.conf",
+  "config_now": "config_now/follower.conf",
+  "group": "wam7w",
+  "fit": "fit.json",
+  "excitation": ["logs/slax_20261112_1.dat", "logs/slax_20261112_2.dat", "logs/slax_20261112_3.dat"],
+  "tool": "config/ft_tool.conf",
+  "cogging": "cog_harmonics.json",
+  "torque_unit": 0.8,
+  "joint_gain": [1.0, 1.0, 1.0, 1.0, 1.0, 1.2121212121212122, 1.0],
+  "offset_add": [0.45, 0.0, 0.0, 0.0],
+  "cogging_scale": 1.0,
+  "motor_rotor": 9.29e-5,
+  "wrist_rotor": [1e-5, 1e-5, 2.3e-6],
+  "stiffness": [4000.0, 40000.0, 4000.0, 4000.0],
+  "damping_ratio": 0.1
+}
