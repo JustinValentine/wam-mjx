@@ -1,5 +1,7 @@
 # wam-mjx
 
+![A simulated WAM swings a pole up from hanging and balances it](media/swingup_strip.png)
+
 A MuJoCo/MJX model of a Barrett WAM identified on the real arm, with everything needed to identify
 your own: the program that runs the experiments on the arm, the trajectory files, the fit, and the
 checks against held-out data.
@@ -22,6 +24,16 @@ The arm in `arms/slax` is a 7-DOF WAM with a force/torque sensor and a gripper. 
 friction tests, which the fit never saw, the closed-loop simulator's commanded torque is within
 0.07, 0.35, 0.47, 0.20 N m of the arm's on J1-J4 (median). libbarrett's own model is off by 1.8,
 5.3, 2.5, 0.4 N m.
+
+## Example: pole swing-up
+
+<p align="center"><img src="media/swingup.gif" width="420" alt="The simulated arm swings the pole up and balances it"></p>
+
+The arm swings a pole up from hanging and balances it with the wrist's force/torque sensor and its
+accelerometer alone: no camera and no sensor on the pole. This is one random elastic arm in the
+simulator. It has not run on a real arm yet. The controller and its numbers are in
+`examples/balance/README.md`, and `python examples/balance/scripts/render_readme.py` redraws both
+pictures.
 
 ## Viewer appearance
 
