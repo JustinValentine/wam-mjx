@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 from PIL import Image
 
-from look import style
+from . import style
 from wam_sim import mjcf
 
 HERE = Path(__file__).resolve().parent
@@ -43,18 +43,28 @@ def box(size):
     return np.array(faces), np.array(normals)
 
 
-def geometry(model=None, pose=POSE, *, data=None, materials=None):
+def mount_colors(model):
+    """Mount colours are extra entries after the arm palette, in geometry order."""
+    return {model.geom(i).name: model.mat_rgba[mat, :3] * 255 for i, mat in enumerate(model.geom_matid)
+            if mat >= 0 and model.mat(mat).name.startswith('look_mount_')}
+
+
+def geometry(model=None, pose=POSE, *, data=None, materials=None, mesh_materials=None):
     if model is None:
         model = mujoco.MjModel.from_xml_string(style.restyle(mjcf.build(meshes=True)))
     if data is None:
         data = mujoco.MjData(model)
         data.qpos[:len(pose)] = pose
         mujoco.mj_forward(model, data)
+    if materials is None:
+        materials = {name: i for i, name in enumerate(mount_colors(model), len(style.SURFACES))}
     batches = []
     for i in range(model.ngeom):
         geom = model.geom(i)
+        mesh_name = None
         if geom.type[0] == mujoco.mjtGeom.mjGEOM_MESH:
             k = geom.dataid[0]
+            mesh_name = model.mesh(k).name
             start = model.mesh_faceadr[k]
             faces = slice(start, start+model.mesh_facenum[k])
             v = model.mesh_vert[model.mesh_vertadr[k]+model.mesh_face[faces]]
@@ -69,6 +79,8 @@ def geometry(model=None, pose=POSE, *, data=None, materials=None):
         v, n = v @ rot.T + data.geom_xpos[i], n @ rot.T
         if materials and geom.name in materials:
             index = materials[geom.name]
+        elif mesh_materials and mesh_name in mesh_materials:
+            index = mesh_materials[mesh_name]
         else:
             index = style.SURFACES.index(model.mat(geom.matid[0]).name.removeprefix('look_'))
         batches.append(np.column_stack((v.reshape(-1, 9), n.reshape(-1, 9),
@@ -76,14 +88,26 @@ def geometry(model=None, pose=POSE, *, data=None, materials=None):
     return np.concatenate(batches).astype(np.float32)
 
 
+def _batch():
+    # Trace once for every palette. A mesh may change colour groups between
+    # styles (e.g. the shoulder cover), so keep one extra slot per arm mesh.
+    slots = {mesh: i for i, mesh in enumerate(style.PART, len(style.SURFACES))}
+    rows = []
+    for name, colors in style.PALETTES.items():
+        by_part = dict(zip(style.SURFACES, colors))
+        parts = style.arm_parts(name)
+        row = [*colors, *(by_part[parts[mesh]] for mesh in slots)]
+        rows.append([list(bytes.fromhex(c)) for c in row])
+    return geometry(mesh_materials=slots), np.array(rows)
+
+
 def render(width, ss, samples, dest):
     dest.mkdir(exist_ok=True, parents=True)
     height = width*3//4
-    mesh = geometry()
+    mesh, palettes = _batch()
     floor = mesh[:, [2,5,8]].min()
-    palettes = np.array([[list(bytes.fromhex(c)) for c in colors] for colors in style.PALETTES.values()])
     linear = ((palettes/255.)**2.2).astype(np.float32)
-    header = np.array([width,height,ss,samples,len(mesh),len(style.SURFACES),len(palettes)], np.int32)
+    header = np.array([width,height,ss,samples,len(mesh),linear.shape[1],len(palettes)], np.int32)
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp)/'illustration'
         subprocess.run(['c++','-O3','-std=c++20', '-pthread', str(HERE/'illustration.cpp'), '-o', str(exe)], check=True)
@@ -95,20 +119,25 @@ def render(width, ss, samples, dest):
 
 
 def comparison(dest):
-    """Lay out the four direct renders with labels outside the scene."""
+    """Lay out the direct renders with labels outside the scene."""
     from PIL import ImageDraw, ImageFont
-    sheet = Image.new('RGB', (1600, 1296), 'white')
+    count = len(style.PALETTES)
+    rows = (count + 1) // 2
+    sheet = Image.new('RGB', (1600, 648 * rows), 'white')
     pen = ImageDraw.Draw(sheet)
     label = ImageFont.load_default(size=30)
     for i, (name, palette) in enumerate(style.PALETTES.items()):
         x, y = (i % 2)*800, (i // 2)*648
+        if i == count - 1 and count % 2:
+            x = 400
         with Image.open(dest / (name+'.png')) as image:
             sheet.paste(image.resize((760,570), Image.Resampling.LANCZOS), (x+20, y+5))
         pen.text((x+100, y+597), name.capitalize(), fill='#202936', font=label, anchor='lm')
         for j, color in enumerate((palette[0], palette[1], palette[3], palette[4])):
             pen.circle((x+560+42*j, y+596), 14, fill='#'+color)
-    pen.line([(800, 40), (800, 1256)], fill='#e6e8eb', width=2)
-    pen.line([(40, 648), (1560, 648)], fill='#e6e8eb', width=2)
+    pen.line([(800, 40), (800, 648 * (count // 2) - 40)], fill='#e6e8eb', width=2)
+    for y in range(648, sheet.height, 648):
+        pen.line([(40, y), (1560, y)], fill='#e6e8eb', width=2)
     sheet.save(dest/'comparison.png')
 
 

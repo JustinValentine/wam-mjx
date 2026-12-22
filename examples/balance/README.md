@@ -77,8 +77,8 @@ Random elastic arms, pole starting from hanging (`swing_eval.py --sense force`):
 
 ### Keeping the command where the model is good
 
-The arm's model follows the real arm within about 20 % up to 4 Hz and is worse above
-(`experiments/README.md`). The default LQR has jerk as its input, so above its 2.6 Hz bandwidth
+On the chirps its drive was fitted to, the arm's model is within about 20 % of the real arm up to
+4 Hz and is worse above. The default LQR has jerk as its input, so above its 2.6 Hz bandwidth
 its command falls off only as 1/f. `balance.band_limited()` (`swing_eval.py --band-limited`, or
 `s_jerk=10 s_snap=200`) carries the jerk as a sixth state and commands its rate: the bandwidth
 drops to 2 Hz and the command falls off as 1/f^2 above it. Two seeds of 16 random arms, swing-up

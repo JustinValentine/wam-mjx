@@ -17,8 +17,23 @@ import numpy as np
 
 from . import libconfig
 
-ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(_HERE, 'data')                       # pip install: the arm's files are inside the package
+if not os.path.isdir(ROOT):
+    ROOT = os.path.normpath(os.path.join(_HERE, '..'))   # a clone
 ARMS = os.environ.get('WAM_SIM_ARMS', os.path.join(ROOT, 'arms'))
+
+
+def arm_dir(name):
+    """The arm's folder: in WAM_SIM_ARMS if set, else among the arms that come with the simulator."""
+    places = [ARMS, os.path.join(ROOT, 'arms')]
+    for d in places:
+        if os.path.exists(os.path.join(d, name, 'arm.json')):
+            return os.path.join(d, name)
+    have = sorted({n for d in places if os.path.isdir(d) for n in os.listdir(d) if os.path.exists(os.path.join(d, n, 'arm.json'))})
+    raise FileNotFoundError('no arm %r. There is: %s. Make one with: wam new (arms/README.md)' % (name, ', '.join(have)))
+
+
 COUNT = 2 * np.pi / 4096          # one motor encoder count, rad
 T_CTRL = 0.002                    # libbarrett's control period, s
 
@@ -42,7 +57,7 @@ class Arm:
         """now: take the controller (gains, limits, gravity calibration) from arm.json's
         "config_now", the arm's configuration today, where it has one. The model does not change."""
         self.name = name
-        self.dir = os.path.join(ARMS, name)
+        self.dir = arm_dir(name)
         spec = json.load(open(os.path.join(self.dir, 'arm.json')))
         self.spec = spec
         cfg = libconfig.read(os.path.join(self.dir, spec['config']))[spec['group']]
@@ -71,25 +86,37 @@ class Arm:
         self.omega_v = np.array(vf.get('omega_p', [180.0] * self.dof), float)
         self.gravity = libconfig.Gravity(cfg)                              # what the controller compensates
 
-        # the fit
-        fit = json.load(open(os.path.join(self.dir, spec['fit'])))
-        self.fit = fit
-        th = dict(zip(fit['labels'], fit['theta']))
-        self.delta = np.array(fit['delta'], float)                         # 4 x [Lxx Lxy Lxz Lyy Lyz Lzz lx ly lz m]
-        km, kj = 6, 6
+        self.unit = float(spec.get('torque_unit', 1.0))                        # commanded / real torque
+        self.ranges = RANGES[:self.dof]
+        tp = cfg['kinematics'].get('toolplate', {})                           # the flange, seen from the last DH frame
+        self.toolplate = float(tp.get('d', 0.0))
         self.motor_slip = np.array([7.7e-3, 1.6e-2, 3.2e-2, 6.4e-2, 0.13, 0.26])   # motor rad (cable_ident.model)
         self.joint_slip = self.motor_slip / 28.25                                  # J2/J3 rad
-        self.motor_w = np.array([[th['ms_m%d_%d' % (m + 1, i)] for i in range(km)] for m in range(4)])
-        self.joint_w = np.array([[th['ms_j%d_%d' % (j, i)] for i in range(kj)] for j in (2, 3)])
-        self.motor_visc = np.array([th['fv_m%d' % (m + 1)] for m in range(4)])
-        self.rotor = np.array([th['Ia_m%d' % (m + 1)] for m in range(4)])
-        self.offset = np.array([th['off_j%d' % (j + 1)] for j in range(4)])
+        self.lender = Arm(spec['borrow']) if spec.get('borrow') else None     # stands in for what is not measured here
+        if spec.get('fit'):
+            fit = json.load(open(os.path.join(self.dir, spec['fit'])))
+            self.fit = fit
+            th = dict(zip(fit['labels'], fit['theta']))
+            self.delta = np.array(fit['delta'], float)                     # 4 x [Lxx Lxy Lxz Lyy Lyz Lzz lx ly lz m]
+            km, kj = 6, 6
+            self.motor_w = np.array([[th['ms_m%d_%d' % (m + 1, i)] for i in range(km)] for m in range(4)])
+            self.joint_w = np.array([[th['ms_j%d_%d' % (j, i)] for i in range(kj)] for j in (2, 3)])
+            self.motor_visc = np.array([th['fv_m%d' % (m + 1)] for m in range(4)])
+            self.rotor = np.array([th['Ia_m%d' % (m + 1)] for m in range(4)])
+            self.offset = np.array([th['off_j%d' % (j + 1)] for j in range(4)])
+        else:                                                              # not calibrated: catalogue links
+            self.fit = self.delta = None
+            o, k = self.lender, self.unit / self.lender.unit if self.lender else 0.0
+            self.motor_w = o.motor_w * k if o else np.zeros((4, 6))
+            self.joint_w = o.joint_w * k if o else np.zeros((2, 6))
+            self.motor_visc = o.motor_visc * k if o else np.zeros(4)
+            self.rotor = np.full(4, float(spec.get('motor_rotor', 9.29e-5))) * self.unit
+            self.offset = np.zeros(4)
 
-        t = _read_kv(os.path.join(self.dir, spec['tool']))
+        t = _read_kv(os.path.join(self.dir, spec['tool'])) if spec.get('tool') else dict(mass=1e-6, com_x=0.0, com_y=0.0, com_z=0.0)
         self.tool = dict(m=t['mass'], c=np.array([t['com_x'], t['com_y'], t['com_z']]))
 
         # arm.json: what the fit does not give
-        self.unit = float(spec['torque_unit'])                                # commanded / real torque
         self.gain = np.array(spec.get('joint_gain', [1.0] * self.dof), float)  # delivered torque per joint / unit
         self.offset_add = np.array(spec.get('offset_add', [0.0] * 4), float)    # N m added to the fit's offsets
         self.cogging_scale = float(spec.get('cogging_scale', 0.0))
@@ -97,8 +124,19 @@ class Arm:
         self.motor_rotor = float(spec.get('motor_rotor', 9.29e-5))              # J1-J4 motors, kg m^2 (elastic drive)
         self.wrist_rotor = tuple(float(x) for x in spec.get('wrist_rotor', (1e-5, 1e-5, 1e-5)))
         self.stiffness = tuple(float(x) for x in spec.get('stiffness', (4000.0,) * 4))
-        self.damping_ratio = float(spec.get('damping_ratio', 0.1))
+        d = spec.get('damping_ratio', 0.1)                                      # one number, or one per joint J1-J4
+        self.damping_ratio = float(d) if np.isscalar(d) else np.array(d, float)
         self.wrist_friction = spec.get('wrist_friction')    # dict(coulomb, viscous): motors 5-7, commanded units at the motor
+        self.drive = json.load(open(os.path.join(self.dir, spec['drive']))) if spec.get('drive') else None  # Sim(drive='fitted')
+        if self.drive is None and self.lender and self.lender.drive:
+            # a borrowed drive: what this arm's own experiments gave replaces it, value by value
+            own = {k: spec[k] for k in ('stiffness', 'damping_ratio', 'wrist_friction', 'motor_rotor', 'offset_add') if k in spec}
+            if spec.get('fit'):                            # the lender's level and slip are changes since its own fit
+                own.update(friction_level=[1.0] * 4, friction_slip=1.0)
+            self.drive = dict(self.lender.drive, **dict(dict(offset_add=[0.0] * 4), **own))
+            self.stiffness = tuple(float(x) for x in self.drive['stiffness'])        # Sim(elastic=True) has the same springs
+            self.damping_ratio = np.array(self.drive['damping_ratio'], float)
+        self.own_ranges = spec.get('ranges', {})                                # randomization ranges that replace the usual ones
         self.base_tilt = tuple(spec['base_tilt']) if spec.get('base_tilt') else None  # gravity's horizontal part, m/s^2
 
     # links 1-4 of the fit as mass, centre of mass and inertia about it (DH frame of the link, commanded units)

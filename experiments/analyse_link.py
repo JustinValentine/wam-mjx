@@ -1,6 +1,6 @@
 """A chirp seen from the link side: how the tool moves against how the motors move.
 
-    python experiments/analyse_link.py [--arm slax] LOG chirp_j1_lo [--fit]
+    python experiments/analyse_link.py [--arm slax] LOG chirp_j1_lo [--fit [--write]]
 
 LOG: a chirp's log made with wam_excitation --ft. The encoders are on the motors, so by themselves
 they cannot say where a drive gives. The wrist's force sensor and its accelerometer ride on the
@@ -13,8 +13,9 @@ accelerometer here) and by its accelerometer, next to the same from the rigid an
 simulator. Each is scaled to 1 over 1-2 Hz, and taken as a size over the three axes, so the
 sensor's scale and axes need not be known.
 --fit: the elastic simulator replays the file over a grid of this joint's stiffness and damping
-ratio; the closest by the force ratio is the estimate, for the arm's arm.json ("stiffness",
-"damping_ratio").
+ratio; the closest by the force ratio is the estimate. --write puts it in the arm's arm.json
+("stiffness", "damping_ratio"), unless a rigid drive is as close.
+Without a force sensor use analyse_chirp.py, which needs only the motors' side.
 """
 import argparse
 import os
@@ -23,7 +24,7 @@ import sys
 import numpy as np
 import scipy.signal as ss
 
-from common import load_log, out_dir, read
+from common import DAMPINGS, SPRINGS, load_log, out_dir, pad, read, save_drive
 
 FS = 500.0
 G = 9.81
@@ -31,7 +32,7 @@ G = 9.81
 
 def predicted(arm, q):
     """What a rigid arm's accelerometer at DH frame 7 would read (n, 3; tool axes, acceleration less
-    gravity) for the encoder angles q (n, 7)."""
+    gravity) for the encoder angles q (n, dof)."""
     import mujoco
     from wam_sim import mjcf
     m = mujoco.MjModel.from_xml_string(mjcf.build(arm, meshes=False))
@@ -39,7 +40,7 @@ def predicted(arm, q):
     b = m.body('tool').id
     pos, rot = np.zeros((len(q), 3)), np.zeros((len(q), 3, 3))
     for i in range(len(q)):
-        d.qpos[:7] = q[i]
+        d.qpos[:] = q[i]
         mujoco.mj_kinematics(m, d)
         pos[i], rot[i] = d.xpos[b], d.xmat[b].reshape(3, 3)
     acc = np.zeros_like(pos)
@@ -51,7 +52,8 @@ def predicted(arm, q):
 def ratio(arm, log, ref, t0, t1):
     """f, the force and accelerometer ratios (each scaled to 1 over 1-2 Hz), and the coherence of
     the reference with the force."""
-    q = log['q'] if log['q'].shape[1] == 7 else np.concatenate([log['q'], np.zeros((len(log['q']), 7 - log['q'].shape[1]))], 1)
+    from wam_sim.arm import Arm
+    q = pad(log['q'], Arm(arm).dof)
     k = slice(int(t0 * FS), int(t1 * FS))
     r = ss.detrend(ref[k])
     kw = dict(fs=FS, nperseg=2048, noverlap=1536)
@@ -91,6 +93,7 @@ def main():
     ap.add_argument('name', help='the chirp file played, e.g. chirp_j1_lo')
     ap.add_argument('--arm', default='slax')
     ap.add_argument('--fit', action='store_true')
+    ap.add_argument('--write', action='store_true', help='with --fit: write the estimate into the arm\'s arm.json')
     a = ap.parse_args()
     import jax.numpy as jnp
     from simulate import Player
@@ -102,7 +105,8 @@ def main():
     j = meta['joint'] - 1
     log = load_log(a.log)
     if 'ft_f' not in log:
-        sys.exit('%s has no force sensor columns: run the chirp with wam_excitation --ft' % a.log)
+        sys.exit('%s has no force sensor columns. With a sensor: run the chirp with wam_excitation --ft. '
+                 'Without one: python experiments/analyse_chirp.py --arm %s %s %s --fit' % (a.log, a.arm, a.log, name))
     tab = lambda L: table(*ratio(a.arm, L, ref[:, j], meta['t0'], meta['t1']))
     meas = tab(log)
     players = {m: Player(a.arm, elastic=m == 'elastic', ft=True) for m in ('rigid', 'elastic')}
@@ -118,11 +122,11 @@ def main():
     pl = players['elastic']
     p0 = pl.sim.params()
     best = None
-    for K in np.geomspace(500.0, 64000.0, 8):
-        for z in (0.05, 0.15, 0.4, 1.0):
+    for K in SPRINGS:
+        for z in DAMPINGS:
             Ks = np.asarray(p0.stiffness).copy()
             Ks[j] = K
-            zs = np.full(4, pl.sim.arm.damping_ratio)
+            zs = np.array(np.broadcast_to(pl.sim.arm.damping_ratio, (4,)), float)
             zs[j] = z
             Cd = mjcf.drive_damping(Ks, np.asarray(p0.armature[:4]), zs, np.asarray(pl.sim.arm.TM))
             L = pl.play(path, p0._replace(stiffness=jnp.asarray(Ks), damping=jnp.asarray(Cd)))
@@ -131,6 +135,8 @@ def main():
             if best is None or d < best[0]:
                 best = (d, K, z)
     print('closest: stiffness %.0f N m/rad, damping ratio %.2f (distance %.3f)' % (best[1], best[2], best[0]))
+    if a.write:
+        save_drive(pl.sim.arm, j, best, distance(meas, sims['rigid']), 'analyse_link.py')
 
 
 if __name__ == '__main__':

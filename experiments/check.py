@@ -9,19 +9,21 @@ A file is fit to run if every line says ok. The controller is the arm's of today
 "config_now", where the arm has one), since that is what will play the file. Unless the arm's arm.json has "wrist_friction", the
 wrist has no friction in the model, and its rows only check the references.
 
---payload KG X Y Z: a point mass at X Y Z (m) in the tool frame (DH frame 7), which the arm's gravity
-compensation does not know about, as on the arm. The wrist's position loop is soft and holds about
+--payload KG X Y Z: a point mass at X Y Z (m) from the middle of the flange, z out of it, which the arm's
+gravity compensation does not know about, as on the arm. The wrist's position loop is soft and holds about
 5 N m: a mass that is too heavy or too far out shows here as lag or as torque at the limit.
 """
 import argparse
 import glob
+import json
 import os
+import sys
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from common import MAX_LAG, POSE, out_dir, read
+from common import MAX_LAG, out_dir, references
 
 jax.config.update('jax_enable_x64', True)
 
@@ -37,38 +39,23 @@ def motor_peak(tau, TM):
 
 
 def play(sim, roll, p, path):
-    t, q, meta = read(path)
-    centre = np.zeros(7)                                   # joints the file does not give hold here (wrist: zero)
-    c = np.asarray(meta.get('centre', POSE), float)
-    centre[:len(c)] = c
-    refs = np.tile(centre, (len(t), 1))
-    refs[:, :q.shape[1]] = q
-    if t[1] - t[0] > 0.0021:                               # a file at 100 Hz: the program interpolates to 500 Hz
-        t5 = np.arange(0.0, t[-1] + 1e-9, 0.002)
-        refs = np.stack([np.interp(t5, t, refs[:, j]) for j in range(7)], 1)
-        t = t5
+    t, refs, meta = references(path, sim.arm.dof)
     s = sim.init(p, jnp.asarray(refs[0]))
     _, out = roll(p, s, jnp.asarray(refs))
     return t, refs, meta, {k: np.asarray(out[k]) for k in ('q', 'dq', 'tau')}
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('files', nargs='*')
-    ap.add_argument('--arm', default='slax')
-    ap.add_argument('--payload', type=float, nargs=4, metavar=('KG', 'X', 'Y', 'Z'))
-    a = ap.parse_args()
+def check(arm, files, payload=None):
+    """Play the files (paths) on the rigid and the elastic arm, print a line for each, and keep the runs in
+    out/<arm>/sim/ and the verdicts in out/<arm>/check.json. Returns the names of the files not fit to run."""
     from wam_sim import controller, mjcf
     from wam_sim.sim import Sim
-    out = out_dir(a.arm)
-    # a bare name (chirp_j1_lo or chirp_j1_lo.txt) is looked up in the arm's output folder
-    files = [f if os.path.exists(f) else os.path.join(out, f if f.endswith('.txt') else f + '.txt') for f in a.files]
-    files = files or sorted(glob.glob(os.path.join(out, '*.txt')))
+    out = out_dir(arm)
     os.makedirs(os.path.join(out, 'sim'), exist_ok=True)
     bad = []
     for label, el in (('rigid', False), ('elastic', True)):
-        xml = mjcf.build(a.arm, elastic=el, meshes=False, payload=a.payload) if a.payload else None
-        sim = Sim(a.arm, elastic=el, xml=xml, now=True)       # the arm's gains and gravity calibration of today
+        xml = mjcf.build(arm, elastic=el, meshes=False, payload=payload) if payload else None
+        sim = Sim(arm, elastic=el, xml=xml, now=True)       # the arm's gains and gravity calibration of today
         p = sim.params()
         roll = jax.jit(sim.rollout)
         grav = jax.jit(jax.vmap(lambda q: controller.gravity(p.ctrl, q)))
@@ -87,11 +74,45 @@ def main():
             if not ok:
                 bad.append(os.path.basename(path))
             name = os.path.basename(path)[:-4]
-            if a.payload:
+            if payload:
                 continue                                    # the saved runs are of the arm alone
             np.savez_compressed(os.path.join(out, 'sim', '%s_%s.npz' % (name, label)), t=t, ref=refs, **res)
+    if not payload:
+        note(out, files, bad)
+    return sorted(set(bad))
+
+
+def note(out, files, bad):
+    """out/<arm>/check.json: per file the verdict and what was checked (wam status and the next person read it)."""
+    path = os.path.join(out, 'check.json')
+    seen = json.load(open(path)) if os.path.exists(path) else {}
+    for f in files:
+        if os.path.dirname(os.path.abspath(f)) == os.path.abspath(out):
+            seen[os.path.basename(f)] = dict(ok=os.path.basename(f) not in bad, size=os.path.getsize(f), mtime=os.path.getmtime(f))
+    json.dump(seen, open(path, 'w'), indent=1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('files', nargs='*')
+    ap.add_argument('--arm', default='slax')
+    ap.add_argument('--payload', type=float, nargs=4, metavar=('KG', 'X', 'Y', 'Z'))
+    a = ap.parse_args()
+    out = out_dir(a.arm)
+    # a bare name (chirp_j1_lo or chirp_j1_lo.txt) is looked up in the arm's output folder
+    files = [f if os.path.exists(f) else os.path.join(out, f if f.endswith('.txt') else f + '.txt') for f in a.files]
+    missing = [f for f in files if not os.path.exists(f)]
+    if missing:
+        sys.exit('not found: %s. The make_*.py scripts here write the files.' % ' '.join(missing))
+    files = files or sorted(glob.glob(os.path.join(out, '*.txt')))
+    if not files:
+        sys.exit('no trajectory files in %s. The make_*.py scripts here write them.' % out)
+    bad = check(a.arm, files, a.payload)
     if bad:
-        print('do not run: %s' % ' '.join(sorted(set(bad))))
+        print('do not run: %s' % ' '.join(bad))
+        if any('chirp' in b for b in bad):
+            print('Weaker chirps: python experiments/make_session.py --arm %s --level 0.8, then check again.' % a.arm)
+        sys.exit(1)
 
 
 if __name__ == '__main__':

@@ -23,6 +23,14 @@ PART = {'base_link_fine': 'base', 'shoulder_link_fine': 'shell', 'shoulder_pitch
         'upper_arm_link_fine': 'shell', 'elbow_link_fine': 'joint', 'forearm_link_fine': 'shell',
         'wrist_yaw_link_fine': 'wrist', 'wrist_pitch_link_fine': 'wrist', 'wrist_palm_link_fine': 'palm'}
 
+# On the real WAM the shoulder covers match the pitch housing, the wrist fork
+# matches the aluminium tubes, and the elbow shares the darker wrist hardware.
+FACTORY_PART = dict(PART, shoulder_link_fine='joint', elbow_link_fine='wrist', wrist_pitch_link_fine='shell')
+
+
+def arm_parts(style):
+    return FACTORY_PART if style == 'factory' else PART
+
 
 def _mat(rgb, metallic=0.0, roughness=0.5, specular=0.5, shininess=0.5, reflectance=0.0, emission=0.0):
     """metallic, roughness: Filament (PBR); specular, shininess, reflectance: classic renderer."""
@@ -169,15 +177,51 @@ STYLES = {
 
 # Shared by the live viewer and the offline illustrations. Values are sRGB.
 SURFACES = ('shell', 'joint', 'wrist', 'palm', 'base', 'tool', 'plinth')
-from look.gripper import SURFACE as GRIPPER  # noqa: E402  the gripper's parts by geom name (look/gripper.py)
+from .gripper import SURFACE as GRIPPER  # noqa: E402  the gripper's parts by geom name (look/gripper.py)
 PALETTES = {
     'jade':      ('25988D', 'E8DAC0', '426069', 'E8AD63', '253F49', '253F49', 'B8C9C8'),
     'vermilion': ('E45132', '593941', '654E53', 'FFB581', '332D38', '39303A', 'D7C6BE'),
     'iris':      ('7764CF', 'C6BDF3', '55558B', 'FFC35C', '303059', '393760', 'C7CBE6'),
     'porcelain': ('E2E2DD', '2467AB', '347DB8', '54BBD0', '233752', '203C61', 'B7C9D8'),
+    'cobalt':    ('3B70D4', 'B1D2FF', '344978', 'FFB749', '192E57', '233B68', 'BED0EA'),
+    'mint':      ('66C5AA', '234D60', '396777', 'FFA354', '173446', '213F54', 'BDD4D6'),
+    'fern':      ('438562', 'BFE0A7', '395C59', 'FFBF5A', '1B3439', '214243', 'BDD1C6'),
+    'saffron':   ('F3AC37', '3C4266', '525F7D', 'FFCA62', '24263F', '282D51', 'CCCBD3'),
+    'rose':      ('C14B72', 'F5BBCF', '773A5E', 'FFD262', '3D233F', '492C4B', 'DEC5D2'),
+    'titanium':  ('A7B5C6', '354458', '54677F', 'FA7942', '202B3C', '263548', 'C1CBD5'),
+    'factory':   ('C6C9CC', '9FA3A6', '55585A', '969B9F', 'B8B9B9', '282A30', 'C9CED0'),
 }
 DEFAULT_STYLE = 'iris'
 PLATE_STYLES = {'research', *PALETTES}
+# Heights below the WAM mounting face, in metres. Each mesh shares the frame of joint 1.
+MOUNT_HEIGHT = {'plate': .028, 'pedestal': .270, 'barrett': .700}
+MOUNTS = ('none', 'disc', *MOUNT_HEIGHT)
+ALUMINIUM = '#A5ACB2'
+
+
+def mount_parts(mount):
+    return ('plinth', 'base', 'fittings') if mount == 'barrett' else ('plinth', 'base')
+
+
+def _mount_materials(mount, color):
+    """Separate materials keep the support independent of the arm's seven palette entries."""
+    if color is None:
+        if mount != 'barrett':
+            return {}
+        color = ALUMINIUM
+    if isinstance(color, str):
+        from PIL import ImageColor
+        if len(color) == 6 and all(c in '0123456789abcdefABCDEF' for c in color):
+            color = '#' + color
+        color = np.array(ImageColor.getrgb(color)[:3]) / 255
+    rgb = np.asarray(color, float)
+    if rgb.shape != (3,) or not np.all((0 <= rgb) & (rgb <= 1)):
+        raise ValueError('mount_color must be a colour name, hex code or RGB triple in [0, 1]')
+    materials = {'plinth': _mat(rgb, .65, .40, .38, .36),
+                 'base': _mat((.16, .17, .18), 0, .82, .07, .12)}
+    if mount == 'barrett':
+        materials['fittings'] = _mat(rgb * .72, .55, .47, .26, .35)
+    return materials
 
 
 def palette_style(colors):
@@ -196,6 +240,11 @@ def palette_style(colors):
 
 
 STYLES.update({name: palette_style(colors) for name, colors in PALETTES.items()})
+
+# Satin metal around the painted shoulder covers in the live viewer.
+for part in ('shell', 'wrist', 'palm', 'base'):
+    STYLES['factory']['parts'][part].update(metallic=.62, roughness=.37, specular=.42, shininess=.48)
+STYLES['factory']['fog'] = None
 
 # Keep the live viewer and scenes with extra task objects close to the paper
 # renderer. No distance fog on Iris: it was bleaching the violet far links.
@@ -373,14 +422,22 @@ def clean_visuals(xml):
     return ET.tostring(root, encoding='unicode')
 
 
-def restyle(xml, style=DEFAULT_STYLE, plinth=True, width=1920, height=1080):
+def restyle(xml, style=DEFAULT_STYLE, plinth=True, width=1920, height=1080, *, mount=None, mount_color=None):
     """Return XML with a named entry in STYLES. xml: from wam_sim.mjcf.build
-    or a task built on it. plinth: support the base at its measured height.
+    or a task built on it. mount overrides the style's default support. Use
+    False or 'none' for the bare robot, or a name in MOUNTS. plinth=False
+    still suppresses the default mount. mount_color tints the metal independently.
     The model's floor must be the geom named 'floor'."""
+    if mount is False or (mount is None and not plinth):
+        mount = 'none'
+    if mount is True:
+        mount = 'disc'
+    if mount is not None and mount not in MOUNTS:
+        raise ValueError('mount must be one of ' + ', '.join(MOUNTS))
     S = STYLES[style]
     probe = _probe(xml)
     xml = clean_visuals(xml)
-    bottom = probe['base'] if plinth else None
+    bottom = probe['base'] if mount != 'none' else None
     root = ET.fromstring(xml)
     st = root.find('statistic')
     if st is None:
@@ -388,9 +445,8 @@ def restyle(xml, style=DEFAULT_STYLE, plinth=True, width=1920, height=1080):
     st.set('meansize', repr(float(probe['meansize'])))
     st.set('extent', '%.12g' % probe['extent'])              # the added backdrop would change it
     center = probe['center'].copy()
-    if style in PLATE_STYLES and bottom is not None:
-        # Frame the arm and dial instead of the unused space under the mount.
-        center[2] = bottom[0] + .64
+    if style in PLATE_STYLES and probe['base'] is not None:
+        center[2] = probe['base'][0] + .64 - MOUNT_HEIGHT.get(mount, 0) / 2
     st.set('center', _fmt12(center))
     asset = root.find('asset')
     if asset is None:
@@ -426,6 +482,7 @@ def restyle(xml, style=DEFAULT_STYLE, plinth=True, width=1920, height=1080):
                                          rgb1=_fmt(s1), rgb2=_fmt(s2), width='512', height='512'))
 
     # geoms: arm meshes by part; the tool; anything else visible gets a neutral material
+    parts = arm_parts(style)
     for g in root.iter('geom'):
         rgba = g.get('rgba')
         if g.get('name') == 'floor':
@@ -435,7 +492,9 @@ def restyle(xml, style=DEFAULT_STYLE, plinth=True, width=1920, height=1080):
             continue
         if rgba is not None and float(rgba.split()[3]) == 0:
             continue                          # invisible on purpose (e.g. collision ribs)
-        part = PART.get(g.get('mesh')) or ('tool' if g.get('name') == 'tool' else None) or GRIPPER.get(g.get('name'))
+        part = parts.get(g.get('mesh')) or ('tool' if g.get('name') == 'tool' else None) or GRIPPER.get(g.get('name'))
+        if g.get('name') == 'forearm_end':
+            part = 'shell'
         if part:
             m = S['parts'][part]
             g.set('material', 'look_' + part)
@@ -470,18 +529,40 @@ def restyle(xml, style=DEFAULT_STYLE, plinth=True, width=1920, height=1080):
     else:
         ET.SubElement(world, 'geom', dict(name='look_ground', type='plane', size='40 40 .1',
                                           material='look_ground', rgba='%s 1' % _fmt(S['ground']['rgb']), **bg))
-    if bottom is not None:                                   # a drum under the base
+    # Keep the palette complete for paper rendering, including the bare arm.
+    add_mat('look_plinth', S['plinth'])
+    finishes = _mount_materials(mount, mount_color)
+    for part, material in finishes.items():
+        add_mat('look_mount_' + part, material)
+
+    def mount_surface(part):
+        if part in finishes:
+            return 'look_mount_' + part, finishes[part]
+        return 'look_' + part, S['plinth'] if part == 'plinth' else S['parts'][part]
+
+    if bottom is not None and mount in MOUNT_HEIGHT:
+        z = bottom[0]
+        origin = _fmt12([*probe['center_xy'], z])
+        for part in mount_parts(mount):
+            name = 'look_' + mount + '_' + part
+            ET.SubElement(asset, 'mesh', name=name, file=f'mounts/{mount}_{part}.obj')
+            mat_name, material = mount_surface(part)
+            ET.SubElement(world, 'geom', name=name, type='mesh', mesh=name, pos=origin, material=mat_name,
+                          rgba=_fmt(material['rgb']) + ' 1', **vis)
+        # The stand can extend below z=0. Move only the visual backdrop.
+        if S['backdrop'] == 'plane' and z < MOUNT_HEIGHT[mount]:
+            world.find("geom[@name='look_ground']").set('pos', _fmt12([0, 0, z - MOUNT_HEIGHT[mount]]))
+    elif bottom is not None:
         z, lo, hi = bottom
         c, r = (lo + hi) / 2, np.linalg.norm((hi - lo) / 2) + 0.01
-        add_mat('look_plinth', S['plinth'])
         top = z - 0.001
         def drum(name, radius, low, high, part, x=0, y=0):
-            surface = S['plinth'] if part == 'plinth' else S['parts'][part]
+            mat_name, surface = mount_surface(part)
             ET.SubElement(world, 'geom', dict(name='look_' + name, type='cylinder', rgba=_fmt(surface['rgb']) + ' 1',
                 pos=_fmt([c[0] + x, c[1] + y, (low + high) / 2]), size=_fmt([radius, (high - low) / 2]),
-                material='look_' + part, **vis))
+                material=mat_name, **vis))
 
-        if style in PLATE_STYLES and top > .05:
+        if mount == 'disc' or (style in PLATE_STYLES and top > .05):
             # Plain two-tone mounting plate centred on J1.
             x, y = probe['center_xy'] - c
             drum('edge', .335, top - .042, top - .016, 'base', x, y)

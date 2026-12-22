@@ -1,6 +1,8 @@
 """Write an arm's MuJoCo model as plain MJCF files that load without this package:
 models/<arm>/wam7.xml (rigid drive), wam7_elastic.xml (J1-J4 motors on springs) and
-wam7_friction.xml (rigid drive with dry friction), meshes from models/meshes.
+wam7_friction.xml (rigid drive with dry friction), meshes from models/meshes. For a 4-DOF arm
+the files are wam4.xml and so on. Each has a keyframe 'home': a pose with the motors in line with the
+joints and the torques that hold it, to start from (mj_resetDataKeyframe).
 
     python scripts/export_mjcf.py [--arm slax]
 
@@ -18,11 +20,26 @@ import os
 import sys
 
 import mujoco
+import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from look import style
-from wam_sim import mjcf               # noqa: E402
-from wam_sim.arm import ROOT           # noqa: E402
+from wam_sim import HOME, mjcf         # noqa: E402
+from wam_sim.arm import ROOT, Arm      # noqa: E402
+
+
+def home(m, arm):
+    """The keyframe: joints at HOME, motors 1-4 of the elastic drive where the springs carry the links."""
+    d = mujoco.MjData(m)
+    q = np.array(HOME[:arm.dof])
+    d.qpos[[m.joint('j%d' % (k + 1)).qposadr[0] for k in range(arm.dof)]] = q
+    mujoco.mj_forward(m, d)
+    load = d.qfrc_bias[[m.joint('j%d' % (k + 1)).dofadr[0] for k in range(arm.dof)]].copy()
+    if m.nq > arm.dof:
+        wind = load[:4] / [np.ravel(m.tendon_stiffness[m.tendon('e%d' % (k + 1)).id])[0] for k in range(4)]
+        d.qpos[[m.joint('r%d' % (k + 1)).qposadr[0] for k in range(4)]] = arm.TM @ (q[:4] + wind)
+    row = lambda x: ' '.join('%.9g' % v for v in x)
+    return '<keyframe><key name="home" qpos="%s" ctrl="%s"/></keyframe>' % (row(d.qpos), row(load / m.actuator_gear[:, 0]))
 
 
 def main():
@@ -31,10 +48,14 @@ def main():
     a = ap.parse_args()
     out = os.path.join(ROOT, 'models', a.arm)
     os.makedirs(out, exist_ok=True)
-    for name, elastic, dry in (('wam7.xml', False, False), ('wam7_elastic.xml', True, False), ('wam7_friction.xml', False, True)):
+    wam = 'wam%d' % Arm(a.arm).dof
+    for name, elastic, dry in ((wam + '.xml', False, False), (wam + '_elastic.xml', True, False), (wam + '_friction.xml', False, True)):
         # Probe the CAD bounds with absolute paths, then make the export relocatable.
         root = ET.fromstring(style.restyle(mjcf.build(a.arm, elastic=elastic, coulomb=dry)))
+        root.append(ET.fromstring(home(mujoco.MjModel.from_xml_string(ET.tostring(root, encoding='unicode')), Arm(a.arm))))
         root.find('compiler').set('meshdir', '../meshes')
+        for g in root.iter('geom'):
+            g.attrib.pop('castshadow', None)                          # MuJoCo 3 does not know it
         xml = ET.tostring(root, encoding='unicode')
         path = os.path.join(out, name)
         with open(path, 'w') as f:

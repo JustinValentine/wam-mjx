@@ -1,0 +1,37 @@
+{
+  "description": "4-DOF WAM, no force/torque sensor, nothing on the flange. Barrett's standard configuration; not calibrated",
+  "config": "config/wam4.conf",
+  "group": "wam4",
+  "borrow": "slax",
+  "torque_unit": 1.0,
+  "ranges": {
+    "friction": [
+      0.5,
+      1.6
+    ],
+    "slip": [
+      0.7,
+      2.0
+    ],
+    "j1_offset": [
+      -0.6,
+      0.6
+    ],
+    "offset": [
+      [
+        -1.0,
+        -0.5,
+        -0.4
+      ],
+      [
+        1.0,
+        0.5,
+        0.4
+      ]
+    ],
+    "cog": [
+      0.0,
+      0.0
+    ]
+  }
+}

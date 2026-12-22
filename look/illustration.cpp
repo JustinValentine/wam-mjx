@@ -96,6 +96,7 @@ V rim=unit(eye*(-.62f)+vertical*.43f+right*.68f);
 V target{.213f,.142f,.965f};
 float span=1.14f;
 bool white_background=false;
+float ground_radius=1.0f;                 // m around the base in which the floor takes shadows
 struct Light {int material; float diffuse,specular,edge;};
 Light shade(V origin,int samples,float floor,uint32_t &seed) {
     Hit h=cast(origin,eye*(-1),10);
@@ -105,7 +106,7 @@ Light shade(V origin,int samples,float floor,uint32_t &seed) {
     if(ground) {
         if(white_background || eye.z<=1.e-6f) return {-1,1,0,1};
         p=origin-eye*((origin.z-floor)/eye.z); n=face=up;
-        if(dot(p,p)-p.z*p.z>1.0f) return {-1,1,0,1};
+        if(dot(p,p)-p.z*p.z>ground_radius*ground_radius) return {-1,1,0,1};
     } else {
         auto &t=triangles[h.index];
         p=origin-eye*h.t; material=int(t.material);
@@ -145,8 +146,13 @@ template<typename T> void read_data(T *p,size_t count) {
     if(fread(p,sizeof(T),count,stdin)!=count) std::abort();
 }
 int main(int argc, char **argv) {
-    white_background = argc==7 && std::strcmp(argv[6], "--white")==0;
-    if (argc==6 || white_background) {
+    // Camera, then --white (no floor), or for wam_sim.view: --alpha K (no floor) or --shadow K. Those two write
+    // 5 bytes a pixel: colour, opacity, and the part of the pixel covered by materials K and up.
+    const bool layers = argc==8, shadows = layers && std::strcmp(argv[6], "--shadow")==0;
+    white_background = (argc==7 && std::strcmp(argv[6], "--white")==0) || (layers && !shadows);
+    const int first = layers ? std::atoi(argv[7]) : 0, bytes = layers ? 5 : 3;
+    if (shadows) ground_radius=3.0f;
+    if (argc==6 || white_background || layers) {
         float angle=std::atof(argv[1])*.01745329252f;
         eye=unit({cosf(angle),sinf(angle),float(std::atof(argv[2]))});
         right=unit(cross(up,eye));
@@ -163,18 +169,21 @@ int main(int argc, char **argv) {
     triangles.resize(count); read_data(triangles.data(),count);
     std::vector<V> base(choices*parts); read_data(base.data(),base.size());
     partition_mesh(0,count);
-    std::vector<unsigned char> result(choices*w*h*3);
+    std::vector<unsigned char> result(size_t(choices)*w*h*bytes);
     std::atomic<int> next{0};
     auto worker=[&](){
         std::vector<V> sums(choices);
         for(int row;(row=next++)<h;) {
             for(int x=0;x<w;++x) {
+                float cover=0,chosen=0;
                 std::fill(sums.begin(),sums.end(),V{});
                 uint32_t seed=1+uint32_t(row*w+x)*2654435761u;
                 for(int j=0;j<ss;++j) for(int i=0;i<ss;++i) {
                     float dx=(x+(i+.5f)/ss-w*.5f)*span/h;
                     float dy=(h*.5f-row-(j+.5f)/ss)*span/h;
                     auto l=shade(target+eye*3+right*dx+vertical*dy,samples,floor,seed);
+                    if(layers && l.material<0) {cover+=1-l.diffuse; continue;}      // a shadow is black, partly opaque
+                    cover+=1; chosen+=l.material>=first;
                     for(int k=0;k<choices;++k) {
                         V c=l.material<0?V{1,1,1}:base[k*parts+l.material];
                         V hue=l.material<0?V{.98f,.99f,1}:V{1,1,1};
@@ -183,7 +192,12 @@ int main(int argc, char **argv) {
                         sums[k]=sums[k]+rgb;
                     }
                 }
-                for(int k=0;k<choices;++k) for(int c=0;c<3;++c)
+                if(layers) {
+                    auto out=&result[(size_t(row)*w+x)*5];
+                    for(int c=0;c<3;++c) out[c]=uint8_t(255*powf(sat(sums[0][c]/std::max(cover,1e-6f)),1/2.2f)+.5f);
+                    out[3]=uint8_t(255*sat(cover/(ss*ss))+.5f); out[4]=uint8_t(255*sat(chosen/(ss*ss))+.5f);
+                }
+                else for(int k=0;k<choices;++k) for(int c=0;c<3;++c)
                     result[((k*h+row)*w+x)*3+c]=uint8_t(255*powf(sat(sums[k][c]/(ss*ss)),1/2.2f)+.5f);
             }
         }

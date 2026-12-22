@@ -1,6 +1,6 @@
 """Chirps for the drive's stiffness and damping (J1-J4), and for the wrist (J5-J7).
 
-    python experiments/make_chirps.py [--arm slax]
+    python experiments/make_chirps.py [--arm slax] [--level 0.8]
 
 writes into experiments/out/<arm>/, each with a .json beside it:
   chirp_j<k>_<level>.txt     J1-J4, one joint: a position chirp 0.7 -> 30 Hz in 80 s about the test
@@ -15,7 +15,7 @@ writes into experiments/out/<arm>/, each with a .json beside it:
   chirp_up_m2.txt, _m3.txt   J2 and J3 together so that only motor 2 or motor 3 turns (the
                              differential's two cable runs, one at a time).
   wrist_chirp_j<k>.txt       J5-J7, one joint: a chirp 0.7 -> 30 Hz (rotor inertia, drive).
-                             t q1-q7 dq1-dq7: needs a 7-DOF arm.
+                             t q1-q7 dq1-dq7; only made for a 7-DOF arm.
 All of these have run on slax (experiments/README.md).
 
 Why: above about 2 Hz the motors move with a fraction of the rigid model's torque, and slow data
@@ -24,9 +24,12 @@ torque to encoder, 1-30 Hz, from the motor side alone (analyse_chirp.py). On sla
 turned out to be ruled by friction (the motors move a few encoder counts and stall near 3-5 Hz), so
 a level has to be several times the sliding friction to show the drive.
 
-The amplitudes use the arm's gains of today (arm.json "config_now" if it has one). Check every file
-with check.py before it goes to the arm: it simulates the run and flags a motor torque the J2/J3
-motors cannot give.
+The amplitudes use the arm's gains of today (arm.json "config_now" if it has one). J2 carries the reaction
+of every chirp on top of gravity, so all levels are scaled down if its torque limit is under 28 N m
+(Barrett's own is 20; slax's is 80). J2's own level is at most 0.3 of it: at Barrett's gains the J2 loop
+resonates near 5 Hz on an elastic drive, and the torque doubles there. Check every file with check.py
+before it goes to the arm: it simulates the run and flags a motor torque the J2/J3 motors cannot give.
+--level 0.8 makes them all weaker, if it does.
 """
 import argparse
 import os
@@ -48,6 +51,7 @@ F0, F1, T_SWEEP, T_HOLD = 0.7, 30.0, 80.0, 5.0
 LEVEL = {'lo': {1: 3.0, 2: 4.0, 3: 3.0, 4: 1.5}, 'mid': {2: 7.0}, 'hi': {1: 8.0, 4: 4.0},
          'wrist': {5: 0.6, 6: 0.6, 7: 0.3}}
 LEVEL_UP = {'mid': {1: 5.0, 2: 7.0, 3: 5.0, 4: 2.5}, 'hi': {1: 10.0, 2: 13.0, 3: 9.0, 4: 4.0}}
+J2_LIMIT, J2_SHARE = 28.0, 0.3                             # N m; J2's own level, of its limit
 # One motor of the J2/J3 differential: (direction in J1-J4, torque along it in N m). Along these a unit
 # of travel turns the motor 28.25 rad, as J2 alone would turn each of the two.
 K23 = 28.25 / 16.8155
@@ -60,7 +64,7 @@ def inertia_matrix(sim, q):
     """J1-J4's inertia matrix at the pose (links and rotors), real units."""
     m = sim.model
     d = mujoco.MjData(m)
-    d.qpos[np.asarray(sim.qadr)] = q
+    d.qpos[np.asarray(sim.qadr)] = q[:sim.arm.dof]
     mujoco.mj_forward(m, d)
     dof = np.asarray(sim.dadr)[:4]
     M = np.zeros((4, 4))
@@ -89,7 +93,7 @@ def inertia(sim, q, j):
     """The joint's own inertia at the pose (links and rotors), real units."""
     m = sim.model
     d = mujoco.MjData(m)
-    d.qpos[np.asarray(sim.qadr)] = q
+    d.qpos[np.asarray(sim.qadr)] = q[:sim.arm.dof]
     mujoco.mj_forward(m, d)
     a = int(np.asarray(sim.dadr)[j - 1])
     e, out = np.zeros(m.nv), np.zeros(m.nv)
@@ -136,13 +140,21 @@ def one_joint(centre, j, t, x, dx, n):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--arm', default='slax')
+    ap.add_argument('--level', type=float, default=1.0, help='scale every torque level, at most 1 (default 1)')
     a = ap.parse_args()
+    if not 0 < a.level <= 1:
+        ap.error('--level is between 0 and 1')
     from wam_sim.sim import Sim, unit_joints
     sim = Sim(a.arm, now=True)
     arm = sim.arm
     unit = unit_joints(arm)
     out = out_dir(a.arm)
     made = []
+
+    def of(level, j):
+        """The torque level for joint j on this arm."""
+        level *= min(1.0, arm.u_limit[1] / J2_LIMIT)
+        return a.level * (min(level, J2_SHARE * arm.u_limit[1]) if j == 2 else level)
 
     def joint_chirp(name, j, level, centre, n, what):
         I = inertia(sim, centre, j)
@@ -156,13 +168,13 @@ def main():
     for j in (1, 2, 3, 4):
         for lv in ('lo', 'mid', 'hi'):
             if j in LEVEL[lv]:
-                joint_chirp('chirp_j%d_%s.txt' % (j, lv), j, LEVEL[lv][j], CENTRE[j], 4, ', about %.1f N m' % LEVEL[lv][j])
+                joint_chirp('chirp_j%d_%s.txt' % (j, lv), j, of(LEVEL[lv][j], j), CENTRE[j], 4, ', about %.1f N m' % of(LEVEL[lv][j], j))
         for lv in ('mid', 'hi'):
-            joint_chirp('chirp_up_j%d_%s.txt' % (j, lv), j, LEVEL_UP[lv][j], POSE_UP, 4,
-                        ', about %.1f N m, upper arm vertical' % LEVEL_UP[lv][j])
+            joint_chirp('chirp_up_j%d_%s.txt' % (j, lv), j, of(LEVEL_UP[lv][j], j), POSE_UP, 4,
+                        ', about %.1f N m, upper arm vertical' % of(LEVEL_UP[lv][j], j))
     M = inertia_matrix(sim, POSE_UP)
     for axis, (u, level) in MOTOR.items():
-        u = np.array(u, float)
+        u, level = np.array(u, float), min(of(level, 2), of(level, 3))
         t, s, ds, info = chirp(0, level, arm, None, unit, along=(u, M))
         q = POSE_UP[:4] + np.outer(s, u)
         dq = np.outer(ds, u)
@@ -176,7 +188,7 @@ def main():
     if arm.dof == 7:
         for j in (5, 6, 7):
             I = inertia(sim, CENTRE[j], j)
-            t, x, dx, extra = chirp(j, LEVEL['wrist'][j], arm, I, unit[j - 1])
+            t, x, dx, extra = chirp(j, of(LEVEL['wrist'][j], j), arm, I, unit[j - 1])
             q, dq = one_joint(CENTRE[j], j, t, x, dx, 7)
             name = 'wrist_chirp_j%d.txt' % j
             meta = dict(joint=j, kind='chirp', centre=CENTRE[j].tolist(), inertia=I, peak_rad=float(np.abs(x).max()),

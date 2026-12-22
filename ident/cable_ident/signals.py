@@ -26,6 +26,14 @@ def controller_acceleration(dq, T):
     return first_order(first_order(dq, 25.0, 0.0, 25.0, T), 0.0, 50.0, 50.0, T)
 
 
+def zero_phase(q, T, fc=40.0):
+    """Velocity and acceleration of the encoder angles without delay: for a fit whose result is a model of the
+    arm, not a term inside the controller. Returns (dq, ddq)."""
+    b = ss.butter(2, fc, fs=1.0 / T, output='sos')
+    dq = np.gradient(ss.sosfiltfilt(b, q, axis=0), T, axis=0)
+    return dq, np.gradient(dq, T, axis=0)
+
+
 class Filt:
     """Evaluation / fitting filter: causal Butterworth on both sides of
     tau = Phi theta (it commutes with the linear model), so torque noise above

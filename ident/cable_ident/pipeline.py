@@ -1,15 +1,17 @@
 """Data loading, fitting and leave-one-session-out scoring shared by the commands."""
+import json
 import os
 
 import numpy as np
 
-from . import arms, data, features as F, ident
+from . import arms, data, features as F, ident, model as M
 
 
-def load(arm_name, bags=True, quiet=False):
+def load(arm_name, bags=True, quiet=False, zero_phase=False):
     arm = arms.ARMS[arm_name]
+    M.TM[:] = arm['TM']                                    # the arm's own motor ratios
     grav = data.gravity_of(arm)
-    exc = [data.excitation(p, arm, grav) for p in arm['excitation']]
+    exc = [data.excitation(p, arm, grav, zero_phase) for p in arm['excitation']]
     segs = []
     if bags:
         for b in arm['bags']:
@@ -21,6 +23,18 @@ def load(arm_name, bags=True, quiet=False):
             arm_name, len(exc), sum(s.seconds for s in exc), len(segs), sum(s.seconds for s in segs),
             len(set(s.name.split('@')[0] for s in segs))))
     return arm, exc, segs
+
+
+def take_cogging_out(arm, exc):
+    """Subtract the motors' measured cogging (experiments/fit_cogging.py) from the runs' torque. It is not in the
+    model, and what is left of it in the data comes out of the inertias, most on J3 and J4."""
+    h = json.load(open(arm['cogging']))
+    c = np.array([h.get(str(m), [0.0] * 24) for m in range(4)])
+    k = np.arange(1, c.shape[1] // 2 + 1)
+    for s in exc:
+        a = (s.q @ M.TM.T)[:, :, None] * k
+        ripple = ((np.cos(a) * c[None, :, 0::2] + np.sin(a) * c[None, :, 1::2]).sum(2)) @ M.TM
+        s.tau, s.tau_cmd = s.tau - ripple, s.tau_cmd - ripple
 
 
 def session(seg):

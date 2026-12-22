@@ -19,7 +19,7 @@ values in `arm.json` that the fit does not give, and where they come from:
   found in teleoperation sessions over several days (+0.41 to +0.67) and confirmed on the slow tests,
   which the fit never saw. A J4 offset of -0.2 N m was rejected on the same data.
 - **`cogging_scale` 1:** the measured cogging (6 cycles per motor turn on motors 1-3, 1 and 2 per
-  turn on motor 3; 0.2-0.4 N m at the joints). In the replay of the slow tests it takes the median
+  turn on motor 3; 0.2-0.4 N m at the joints), from the slow tests. In the replay of the same tests it takes the median
   torque error on J1-J4 from 0.21, 0.38, 0.46, 0.19 to 0.07, 0.34, 0.47, 0.20 N m. Its phase holds
   only until the arm is next zeroed.
 - **`motor_rotor` 9.29e-5 kg m^2:** the J1-J4 motors' rotor inertia stored in the CANopen pucks
@@ -32,6 +32,18 @@ values in `arm.json` that the fit does not give, and where they come from:
   (4.5-6.8 kN/m) and a J4 estimate of 3000-5700 N m/rad from tip data. J2 at 4000 put a mode at
   6-9 Hz that the measured tool motion does not show; at 40000 both agree.
 - **`damping_ratio` 0.1:** not measured; the ratio of the rotor-on-spring mode.
+
+## `drive.json`, `ft.json`
+
+- **Springs, damping, rotors, friction level, wrist friction:** from the chirps of 18 Dec 2026 at two
+  poses.
+- **`motor_stall`, `motor_top_speed`:** 0.94 N m at rest (commanded, at the motor) falling in a
+  straight line to zero at 69 rad/s. From 14 pole runs of 20-21 Dec in which J1 was asked for more
+  than it gave. Fitted without the five runs used to check it: 0.84 N m and 69 rad/s.
+- **`offset_add`:** J1 0, J2 -0.65 N m (tour of 18 Dec). On the pole runs of 21 Dec J1 agrees within
+  0.1 N m; J2 is still 0.7-1.0 N m off, part of which may be the tool's mass. Its range covers this.
+- **`ft.json`:** noise at rest and the accelerometer's delay from the runs of 21 Dec. The scale, tilt
+  and bias ranges are estimates of what is left after calibration, not measurements.
 
 ## Checks
 

@@ -144,6 +144,59 @@ def test_iris_default():
     assert not any(model.geom(i).name.startswith(('look_tick', 'look_path')) for i in range(model.ngeom))
 
 
+@pytest.mark.parametrize('arm', ['wam4', 'wam7'])
+def test_factory_finishes(arm):
+    from wam_sim import view
+    scene = view.Scene(arm, palette='factory', mount='barrett')
+    m = scene.m
+    slots = {}
+    for g, _, slot, _ in scene.geoms:
+        name = m.geom(g).name or m.mesh(m.geom_dataid[g]).name
+        slots[name] = slot
+        np.testing.assert_allclose(scene.colors[slot] / 255, m.mat_rgba[m.geom_matid[g], :3], atol=6e-6)
+    tube = slots['upper_arm_link_fine']
+    cover = slots['shoulder_link_fine']
+    assert cover == slots['shoulder_pitch_link_fine']
+    elbow = slots['elbow_link_fine']
+    assert scene.colors[tube].mean() > scene.colors[cover].mean() > scene.colors[elbow].mean()
+    if arm == 'wam4':
+        assert slots['forearm_end'] == tube
+    else:
+        assert slots['forearm_link_fine'] == slots['wrist_pitch_link_fine'] == tube
+
+
+def test_wam4_forearm():
+    """One visual tube reaches the flange. Only the separate tool makes contact."""
+    xml = mjcf.build('wam4')
+    assert 'forearm_link_fine' not in xml
+    m = mujoco.MjModel.from_xml_string(style.restyle(xml))
+    tube = m.geom('forearm_end')
+    assert tube.type[0] == mujoco.mjtGeom.mjGEOM_CYLINDER
+    assert tube.contype[0] == tube.conaffinity[0] == 0
+    assert m.geom('tool').contype[0] == 1
+    assert m.mat(tube.matid[0]).name == 'look_shell'
+    d = mujoco.MjData(m)
+    d.qpos[:] = [.2, .5, -.3, 1.7]
+    mujoco.mj_forward(m, d)
+    axis = d.site('flange').xmat.reshape(3, 3)[:, 2]
+    tip = d.site('flange').xpos
+    center = d.geom('forearm_end').xpos
+    np.testing.assert_allclose(center + tube.size[1] * axis, tip, atol=1e-10)
+    np.testing.assert_allclose(center - tube.size[1] * axis, tip - (.36 - .073) * axis, atol=1e-10)
+
+
+def test_batch_agrees_with_individual_palettes():
+    from look import palettes, paper
+    mesh, colors = palettes._batch()
+    xml = mjcf.build(meshes=True)
+    for name in ('iris', 'factory'):
+        m = mujoco.MjModel.from_xml_string(style.restyle(xml, name))
+        assert paper.palette_for(m) == name
+        individual = palettes.geometry(m)
+        row = colors[list(style.PALETTES).index(name)]
+        np.testing.assert_array_equal(row[mesh[:, -1].astype(int)], row[individual[:, -1].astype(int)])
+
+
 @pytest.mark.parametrize('name,xml', models())
 def test_default_iris_renderer(name, xml):
     from look import paper, render, replay, replay_live

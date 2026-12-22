@@ -16,7 +16,7 @@ import warnings
 import numpy as np
 
 from . import arms, data, export, features as F, ident, model as M
-from .pipeline import fit_blocks, load, run_cv, score, session
+from .pipeline import fit_blocks, load, run_cv, score, session, take_cogging_out
 
 warnings.filterwarnings('ignore', module='cvxpy')
 
@@ -28,9 +28,13 @@ def fmt(v):
 def cmd_fit(a):
     if arms.ARMS[a.arm]['missing']:
         sys.exit('missing excitation logs (arm.json "excitation"): %s' % ' '.join(arms.ARMS[a.arm]['missing']))
-    arm, exc, segs = load(a.arm, bags=not a.no_bags)
+    arm, exc, segs = load(a.arm, bags=not a.no_bags, zero_phase=a.zero_phase)
     if not exc:
         sys.exit('%s lists no excitation logs (arm.json "excitation")' % a.arm)
+    if a.cogging:
+        if not arm['cogging']:
+            sys.exit('%s has no measured cogging (arm.json "cogging"): experiments/fit_cogging.py' % a.arm)
+        take_cogging_out(arm, exc)
     spec = F.Spec('cable')
     res = ident.identify(fit_blocks(spec, exc, segs, a.exc_weight), F.labels(spec))
     th = res['theta']
@@ -43,16 +47,17 @@ def cmd_fit(a):
         print('self-driven segments (in-sample) rms', fmt(r), '|mean|', fmt(m))
     note = ('Data: %s; %d self-driven teleop segments (%.0f s) from %s.\n'
             'Model: %s; physically consistent rigid body, passive cable friction (fit on 10 Hz-filtered\n'
-            'torques with the controller\'s velocity and acceleration chain).' % (
+            'torques with %s).' % (
                 ', '.join(os.path.basename(p) for p in arm['excitation']), len(segs), sum(s.seconds for s in segs),
-                ', '.join(sorted(set(session(s) for s in segs))) or 'none', spec))
+                ', '.join(sorted(set(session(s) for s in segs))) or 'none', spec,
+                'zero-phase velocity and acceleration' if a.zero_phase else 'the controller\'s velocity and acceleration chain'))
     out = os.path.join(a.out_dir or arm['dir'], arm['header'])
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, 'w') as f:
         f.write(export.header(a.arm, spec, th, F.labels(spec), arm['namespace'], note))
     export.record(os.path.splitext(out)[0] + '.json', arm=a.arm, spec=repr(spec), labels=F.labels(spec), theta=th,
                   delta=res['delta'], min_eig=res['min_eig'], excitation=[os.path.relpath(p, arm['dir']) for p in arm['excitation']],  # relative to the arm's folder
-                  segments=[s.name for s in segs])
+                  segments=[s.name for s in segs], residual=[e.tolist() for e in ex], zero_phase=a.zero_phase, cogging=a.cogging)      # N m rms per run, J1-J4
     print('wrote', out)
 
 
@@ -105,6 +110,8 @@ def main(argv=None):
         s.add_argument('--exc-weight', type=float, default=1.0,
                        help="the excitation's total weight relative to the teleop segments' (default 1)")
         if name == 'fit':
+            s.add_argument('--cogging', action='store_true', help="take the measured cogging out of the runs first")
+            s.add_argument('--zero-phase', action='store_true', help="velocity and acceleration without the controller's delay")
             s.add_argument('--no-bags', action='store_true', help='excitation only')
             s.add_argument('--out-dir', help="default: the arm's folder")
     from . import design

@@ -1,7 +1,7 @@
 """The slow tour (make_tour.py): standing torque and friction over the workspace, apart.
 
-    python experiments/analyse_tour.py [--arm slax] LOG [--file tour]
-    python experiments/analyse_tour.py LOG --payload LOG2 --mass 0.5 --com 0 0 0.15
+    python experiments/analyse_tour.py [--arm slax] LOG [--file tour] [--write]
+    python experiments/analyse_tour.py LOG --payload LOG2 --mass 0.5 --com 0 0 0.15 [--write]
 
 LOG: the program's log of the tour. Every point of the path is passed twice at the same speed in
 opposite directions, so for each joint that is moving there
@@ -16,8 +16,8 @@ Printed:
                    the base shared by all joints (gravity's horizontal part, m/s^2). What these
                    leave is the last column. Then J1's error against J1's angle.
   friction         its level against the model's, and how it grows with the joint's load.
-  --payload LOG2   the same tour with a known mass (--mass kg) at --com (m, in the tool frame, DH
-                   frame 7): the extra standing torque over the mass's real torque is each joint's
+  --payload LOG2   the same tour with a known mass (--mass kg) at --com (m, from the middle of the
+                   flange, z out of it): the extra standing torque over the mass's real torque is each joint's
                    torque unit (commanded / real). With --ft logs also what the force sensor weighs
                    beyond it, with and without the mass (from how its reading turns with the tool,
                    so its axes and zero need not be known). Keep the mass light and close: the
@@ -25,16 +25,18 @@ Printed:
                    stops a run at 0.1 rad of lag. On slax 0.5 kg at 0.15 m passes and 1 kg does
                    not (check.py tour --payload KG X Y Z).
 
-For arm.json: "base_tilt": [gx, gy] if the tilt is real (it should repeat between sessions and move
-when the base is moved); "torque_unit" and "joint_gain" from the payload run; an offset that stays
-goes in "offset_add".
+--write puts into arm.json:
+  without --payload  "offset_add": what is there now plus the mean standing torque left on each of J1-J4
+  with --payload     "torque_unit": one number for the arm, the joints weighted by the mass's torque on them
+By hand (wam set NAME KEY VALUE): "base_tilt" if the tilt is real (it should repeat between sessions and
+move when the base is moved); "joint_gain" if one joint's torque unit clearly differs from the arm's.
 """
 import argparse
 import os
 
 import numpy as np
 
-from common import out_dir, read
+from common import full, out_dir, pad, read, save
 
 NB = 1200            # bins along the path
 TURN = 0.03          # rad of travel after a turn that is left out
@@ -53,7 +55,7 @@ def split(log, meta, nb=NB):
         mean = lambda x: np.stack([np.bincount(k, x[m][:, j], minlength=nb) for j in range(x.shape[1])], 1) / cnt
         d = 'f' if w['direction'] > 0 else 'b'
         out['tau_' + d], out['q_' + d] = mean(log['tau']), mean(log['q'])
-        out['q7_' + d] = pad7(mean(log['q_all']))
+        out['q7_' + d] = mean(log['q_all'])
         if 'ft_f' in log:
             out['ft_' + d] = mean(log['ft_f'])
     out['q'] = 0.5 * (out['q_f'] + out['q_b'])
@@ -78,7 +80,7 @@ def split(log, meta, nb=NB):
 
 
 def model_torques(arm, q, payload=None, real=False):
-    """Gravity torque of the model along q (n, 7) in commanded units: level base, and per m/s^2 of
+    """Gravity torque of the model along q (n, dof) in commanded units: level base, and per m/s^2 of
     sideways gravity along base x and y. real: the level one alone, in N m. With payload
     (kg, x, y, z): the payload's real torque instead (N m)."""
     import mujoco
@@ -89,12 +91,14 @@ def model_torques(arm, q, payload=None, real=False):
     def rest(m, g):
         d = mujoco.MjData(m)
         m.opt.gravity[:] = g
-        out = np.zeros((len(q), 7))
+        out = np.zeros((len(q), n))
         for i in range(len(q)):
-            d.qpos[:7], d.qvel[:], d.qacc[:] = q[i], 0, 0
+            d.qpos[:n], d.qvel[:], d.qacc[:] = q[i], 0, 0
             mujoco.mj_inverse(m, d)
-            out[i] = d.qfrc_inverse[:7]
+            out[i] = d.qfrc_inverse[:n]
         return out
+    n = Arm(arm).dof
+    q = pad(q, n)
     m = mujoco.MjModel.from_xml_string(mjcf.build(arm, meshes=False, tilt=(0, 0)))
     if payload is not None:
         mp = mujoco.MjModel.from_xml_string(mjcf.build(arm, meshes=False, tilt=(0, 0), payload=payload))
@@ -103,10 +107,6 @@ def model_torques(arm, q, payload=None, real=False):
         return rest(m, (0, 0, -G))
     u = unit_joints(Arm(arm))
     return u * rest(m, (0, 0, -G)), u * rest(m, (1, 0, 0)), u * rest(m, (0, 1, 0))
-
-
-def pad7(q):
-    return np.concatenate([q, np.zeros((len(q), 7 - q.shape[1]))], 1)
 
 
 def standing(arm, meas, sim):
@@ -168,7 +168,7 @@ def sensor_weight(arm, sp):
     d = mujoco.MjData(m)
     u = np.zeros((len(sp['q7']), 3))
     for i, q in enumerate(sp['q7']):
-        d.qpos[:7] = q
+        d.qpos[:] = full(q, m.nq)
         mujoco.mj_kinematics(m, d)
         u[i] = d.xmat[m.body('tool').id].reshape(3, 3).T @ np.array([0.0, 0.0, -1.0])
     F = 0.5 * (sp['ft_f'] + sp['ft_b'])
@@ -193,7 +193,7 @@ def payload_units(arm, bare, loaded, mass, com):
             continue
         u = float(p[k, j] @ d[k, j] / (p[k, j] @ p[k, j]))
         out.append([u, float(np.sqrt(((d[k, j] - u * p[k, j]) ** 2).mean())), float(np.sqrt((p[k, j] ** 2).mean()))])
-    res = dict(unit=np.array(out), sag=float(np.abs(loaded['q7'][:, 4:] - bare['q7'][:, 4:]).max()))
+    res = dict(unit=np.array(out), sag=float(np.abs(loaded['q7'][:, 4:] - bare['q7'][:, 4:]).max(initial=0.0)))
     if 'ft_f' in bare and 'ft_f' in loaded:
         res['sensor'] = (sensor_weight(arm, bare), sensor_weight(arm, loaded))
     return res
@@ -217,7 +217,8 @@ def main():
     ap.add_argument('--file', default=None, help='the tour file played (default tour, or tour_wrist for a 7-joint tour)')
     ap.add_argument('--payload', help='the log of the same tour with a known mass on the tool')
     ap.add_argument('--mass', type=float, help='kg')
-    ap.add_argument('--com', type=float, nargs=3, help='where the mass is, m, in the tool frame (DH frame 7)')
+    ap.add_argument('--com', type=float, nargs=3, help='where the mass is, m, from the middle of the flange, z out of it')
+    ap.add_argument('--write', action='store_true', help='write the result into the arm\'s arm.json (see above)')
     a = ap.parse_args()
     from wam_sim.arm import Arm
     from wam_sim.logs import load_log
@@ -250,6 +251,16 @@ def main():
     print('                        model       ' + row(fr[:, 1]))
     print('  per N m of load:      arm         ' + ' '.join('%7s' % ('-' if np.isnan(x) else '%.3f' % x) for x in fr[:, 2]))
     print('                        model       ' + ' '.join('%7s' % ('-' if np.isnan(x) else '%.3f' % x) for x in fr[:, 3]))
+    if a.write and not a.payload:
+        arm = Arm(a.arm)
+        left = np.array([st['err'][st['ok'][:, j], j].mean() if st['moving'][j] else 0.0 for j in range(4)])
+        changes = dict(offset_add=[round(float(x), 3) for x in arm.offset_add + left])
+        if arm.spec.get('ranges'):                         # the arm is known now: draw its offsets about these values
+            spread = np.maximum(0.1, st['after'][:4])
+            mid = arm.offset[0] + changes['offset_add'][0]
+            changes['ranges'] = dict(arm.spec['ranges'], j1_offset=[round(float(mid - spread[0]), 2), round(float(mid + spread[0]), 2)],
+                                     offset=[[round(float(-x), 2) for x in spread[1:]], [round(float(x), 2) for x in spread[1:]]])
+        save(arm, changes, 'analyse_tour.py', [a.log])
     if a.payload:
         if a.mass is None or a.com is None:
             raise SystemExit('--payload needs --mass and --com')
@@ -260,11 +271,19 @@ def main():
         print('  in arm.json now                   ' + row(unit_joints(Arm(a.arm))[:n]))
         print('  left unexplained (N m rms)        ' + row(res['unit'][:, 1]))
         print('  the mass\'s torque (N m rms)        ' + row(res['unit'][:, 2]))
+        k = ~np.isnan(res['unit'][:4, 0])
+        w = res['unit'][:4, 2][k] ** 2
+        one = float((res['unit'][:4, 0][k] * w).sum() / w.sum())
+        apart = np.abs(res['unit'][:4, 0][k] / one - 1).max()
+        print('  one number for the arm            %.3f (the joints are within %.0f %% of it)' % (one, 100 * apart))
         print('  the wrist gave up to %.2f rad under the mass (taken into account)' % res['sag'])
         if 'sensor' in res:
             b, l = res['sensor']
             print('  force sensor: weighs the tool as %s kg per axis, with the mass %s; the mass as %.3f kg (true %.3f)'
                   % (b.round(3), l.round(3), l.mean() - b.mean(), a.mass))
+        if a.write:
+            save(Arm(a.arm), dict(torque_unit=round(one, 3)), 'analyse_tour.py', [a.payload])
+            print('The links are solved anew for it: python -m wam_sim.complete %s' % a.arm)
 
 
 if __name__ == '__main__':

@@ -40,7 +40,7 @@
     <material name="look_plinth" rgba="0.78039 0.79608 0.90196 1" metallic="0.04" roughness="0.49" specular="0.22" shininess="0.42" reflectance="0" />
   </asset>
   <worldbody>
-    <geom name="floor" type="plane" size="3 3 .1" rgba="0 0 0 0" contype="1" conaffinity="1" group="3" castshadow="false" />
+    <geom name="floor" type="plane" size="3 3 .1" rgba="0 0 0 0" contype="1" conaffinity="1" group="3" />
     <body name="base" pos="0 0 1">
       <geom type="mesh" mesh="base_link_fine" pos="0 0 -0.346" rgba="0.18824 0.18824 0.34902 1" material="look_base" />
       <body name="link1">
@@ -85,7 +85,7 @@
         </body>
       </body>
     </body>
-    <geom name="look_ground" type="plane" size="40 40 .1" material="look_ground" rgba="1 1 1 1" contype="0" conaffinity="0" group="1" castshadow="false" />
+    <geom name="look_ground" type="plane" size="40 40 .1" material="look_ground" rgba="1 1 1 1" contype="0" conaffinity="0" group="1" />
     <geom name="look_edge" type="cylinder" rgba="0.18824 0.18824 0.34902 1" pos="0 0 0.624" size="0.335 0.013" material="look_base" contype="0" conaffinity="0" group="1" />
     <geom name="look_dial" type="cylinder" rgba="0.78039 0.79608 0.90196 1" pos="0 0 0.6435" size="0.335 0.0065" material="look_plinth" contype="0" conaffinity="0" group="1" />
     <geom name="look_seat" type="cylinder" rgba="0.18824 0.18824 0.34902 1" pos="0 0 0.6515" size="0.266 0.0015" material="look_base" contype="0" conaffinity="0" group="1" />
@@ -147,4 +147,4 @@
     <numeric name="filament.shadows.map_size" data="4096" />
     <numeric name="filament.aa.fxaa" data="1" />
   </custom>
-</mujoco>
+<keyframe><key name="home" qpos="0 0.3 0 1.8 0 0.5 0" ctrl="0 -16.0388286 -0.0331052965 -7.10176999 -0.0582555976 -0.606484849 -0.0090211183" /></keyframe></mujoco>

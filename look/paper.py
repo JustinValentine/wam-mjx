@@ -7,7 +7,7 @@ import tempfile
 import mujoco
 import numpy as np
 
-from look import gripper, palettes, style
+from . import gripper, palettes, style
 
 
 # Bare force-sensor swing-up assembly. Unknown attachments still use MuJoCo.
@@ -24,9 +24,14 @@ def palette_for(model):
     """Only select the arm renderer for scenes it can draw without dropping objects."""
     meshes = set(style.PART)
     geom = mujoco.mjtGeom
-    expected = {'floor': geom.mjGEOM_PLANE, 'look_ground': geom.mjGEOM_PLANE,
-                **dict.fromkeys(('look_edge', 'look_dial', 'look_seat', 'tool'), geom.mjGEOM_CYLINDER)}
-    nmesh = len(style.PART)                                  # mesh geoms
+    expected = {'floor': geom.mjGEOM_PLANE, 'look_ground': geom.mjGEOM_PLANE, 'tool': geom.mjGEOM_CYLINDER}
+    if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, 'look_edge') >= 0:
+        expected.update(dict.fromkeys(('look_edge', 'look_dial', 'look_seat'), geom.mjGEOM_CYLINDER))
+    for mount in style.MOUNT_HEIGHT:
+        if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_MESH, f'look_{mount}_plinth') >= 0:
+            meshes.update(f'look_{mount}_{part}' for part in style.mount_parts(mount))
+            break
+    nmesh = len(meshes)
     if has_gripper(model):
         meshes |= {'gripper_' + key for key in gripper.MESH}
         pads = [name for name in gripper.SURFACE if name.endswith('_pad')]
@@ -50,6 +55,16 @@ def palette_for(model):
         if np.allclose(rgb, np.array([list(bytes.fromhex(c)) for c in colors])/255, atol=6e-6):
             return name
     return None
+
+
+def _bottom(model, data, g):
+    z = data.geom_xpos[g, 2]
+    if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_CYLINDER:
+        return z - model.geom_size[g, 1]                     # upright mounting disc
+    k = model.geom_dataid[g]
+    start = model.mesh_vertadr[k]
+    vertices = model.mesh_vert[start:start + model.mesh_vertnum[k]]
+    return z + (vertices @ data.geom_xmat[g, 6:]).min()
 
 
 def camera_parameters(camera, fovy):
@@ -82,9 +97,16 @@ class Renderer:
             surfaces = (*style.SURFACES, 'steel')
             self.materials = {part: surfaces.index(surface) for part, surface in POLE.items()}
             colors = np.vstack([colors, [150, 157, 183]])
+        for geom, rgb in palettes.mount_colors(model).items():
+            self.materials[geom] = len(colors)
+            colors = np.vstack([colors, rgb])
         self.linear = ((colors/255.)**2.2).astype(np.float32)
-        edge = model.geom('look_edge')
-        self.floor = np.float32(edge.pos[2] - edge.size[1])
+        # Use the lowest fixed part, even if a moving tool dips below the mount.
+        data = mujoco.MjData(model)
+        mujoco.mj_kinematics(model, data)
+        fixed = [g for g in range(model.ngeom) if model.geom_type[g] != mujoco.mjtGeom.mjGEOM_PLANE
+                 and model.body_weldid[model.geom_bodyid[g]] == 0]
+        self.floor = np.float32(min(_bottom(model, data, g) for g in fixed))
         self.tmp = tempfile.TemporaryDirectory()
         self.exe = Path(self.tmp.name)/'illustration'
         subprocess.run(['c++', '-O3', '-std=c++20', '-pthread', str(palettes.HERE/'illustration.cpp'),

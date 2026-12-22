@@ -42,7 +42,8 @@ class Segment:
         return (self.crop.stop - self.crop.start) * self.T
 
 
-def excitation(path, arm, gravity=None):
+def excitation(path, arm, gravity=None, zero_phase=False):
+    """zero_phase: velocity and acceleration without the controller's filters (signals.zero_phase)."""
     d = np.loadtxt(path)
     T = float(np.median(np.diff(d[:, 0])))
     ncol = d.shape[1] - 1
@@ -56,7 +57,10 @@ def excitation(path, arm, gravity=None):
         qfull, dq, tau = d[:, 1:1 + n], d[:, 1 + n:1 + 2 * n], d[:, 1 + 2 * n:1 + 3 * n]
         crop = slice(int(2.0 / T), len(qfull) - int(1.2 / T))
         q = qfull
-    return Segment(os.path.basename(path), T, qfull, dq, tau, crop, gravity, kind='excitation')
+    seg = Segment(os.path.basename(path), T, qfull, dq, tau, crop, gravity, kind='excitation')
+    if zero_phase:
+        seg.dq, seg.ddq = signals.zero_phase(seg.q, T)
+    return seg
 
 
 # --- teleop bags -----------------------------------------------------------

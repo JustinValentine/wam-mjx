@@ -1,7 +1,8 @@
 # robot: the program that runs on the arm
 
 `wam_excitation` runs the experiments of `experiments/` on a WAM with libbarrett (4- or 7-DOF)
-and logs what the arm did.
+and logs what the arm did. This page is about the program. The steps for a new arm are in
+`arms/README.md`.
 
 ```
 wam_excitation LOG                     the built-in 60 s Fourier excitation of J1-J4
@@ -39,7 +40,9 @@ Safety:
 - **Bounds:** J1 +-2.4, J2 +-1.8, J3 +-2.5, J4 -0.8 to 3.0, J5-J7 +-0.5 rad.
 - **When a run stops:** if a joint leaves its bounds, or in a file run lags the reference by more
   than 0.1 rad. The arm then holds where it is. In a file run the log of what ran is written at
-  once, as `LOG_stopped.dat`, and the files after it are not played. Idling the arm while a file
+  once, as `LOG_stopped.dat` (the log's name with `_stopped` before the ending), and the files after it
+  are not played. A built-in run that is stopped keeps its log under the name you gave: run it again,
+  `wam fit` refuses a short one. Idling the arm while a file
   plays stops the run this way: wait for "The run is over" before Shift-Idle.
 - **What the program does not check:** the J2/J3 motors' torque. Check every file in simulation
   first (`experiments/check.py`).
@@ -51,25 +54,29 @@ Safety:
 Needs libbarrett, Boost and Eigen, on the computer that runs the arm.
 
 ```
-cd robot
-mkdir build && cd build
+mkdir -p robot/build && cd robot/build
 cmake .. -DBARRETT_PREFIX=/usr/local      # where libbarrett is installed (share/barrett/barrett-config.cmake)
-make
+make wam_excitation && cd ../..
 ```
 
 ## Run
 
-libbarrett reads the arm's configuration from `~/.barrett/default.conf`, or from the file named
-by `BARRETT_CONFIG_FILE`.
+From the repository's top folder:
 
 ```
-./wam_excitation logs/myarm_excite_1.dat
-./wam_excitation --trajectory ../../experiments/out/myarm/chirp_j1_lo.txt logs/myarm_chirp_j1_lo.dat
+robot/build/wam_excitation arms/myarm/logs/myarm_excite_1.dat
+robot/build/wam_excitation --trajectory experiments/out/myarm/chirp_j1_lo.txt arms/myarm/logs/myarm_chirp_j1_lo.dat
+robot/run_session.sh myarm
 ```
 
-`run_session.sh ARM` plays a whole session of files in one run, each block into its own log
-(`experiments/README.md`). Blocks whose logs exist are skipped, so the same command carries on
-after a stop.
+The last one plays a whole session, each block into its own log (`experiments/README.md`).
+
+An existing log is written over without asking, except by `run_session.sh`, which skips the block. The
+log's folder has to exist: the program checks that before the arm moves.
+
+libbarrett reads the arm's configuration from `~/.barrett/default.conf` or `/etc/barrett/default.conf`,
+depending on the install, or from the file named by `BARRETT_CONFIG_FILE`. If there is more than one,
+give `wam new` the folder the arm really runs with.
 
 `EXCITATION_RT_CPU=n` pins the control thread to CPU n. The program also holds every CPU out of
 its deep idle states while it runs (`/dev/cpu_dma_latency`, needs permission to open it) and
@@ -83,3 +90,5 @@ program raises it to real-time priority itself (`lib/rt_thread.h`).
 - **J1-J4 files** have run on that arm: the slow friction tests (22 Nov) and the chirps (11 Dec).
 - **7-joint files** (the wrist tests), **`--ft`** with its zeroing, and several files in one run
   have run on that arm (18 Dec).
+- **Not yet:** a 4-DOF arm, or any arm but that one. The check of the log's folder has not been built
+  with libbarrett or run on an arm.

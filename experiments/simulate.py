@@ -2,11 +2,13 @@
 experiment and its analysis, or a test of an analysis against an arm whose values are known.
 
     python experiments/simulate.py [--arm slax] FILE LOG [--elastic] [--ft] [--payload KG X Y Z]
-                                   [--tilt GX GY] [--gain G1 ... G7]
+                                   [--tilt GX GY] [--gain G1 ... GN]
+    python experiments/simulate.py [--arm slax] excite LOG      the built-in 60 s excitation, in its own
+                                                                log format (t q1-q4 tau1-tau4, 250 Hz)
 
 FILE: a trajectory file (a path, or a name in experiments/out/<arm>). LOG: where the log goes
 (t q dq tau of every joint at 500 Hz; with --ft the sensor's ten columns too, see wam_sim/logs.py).
---payload: a point mass at X Y Z in the tool frame (DH frame 7). --tilt: gravity's horizontal part
+--payload: a point mass at X Y Z (m) from the middle of the flange, z out of it. --tilt: gravity's horizontal part
 in the base frame, m/s^2 (a base that is not level). --gain: delivered torque per commanded torque,
 per joint, relative to the arm's torque unit.
 """
@@ -17,25 +19,18 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from common import POSE, out_dir, read
+from common import builtin_excitation, full, out_dir, references
 
 jax.config.update('jax_enable_x64', True)
 
 
-def references(path):
-    """(t, refs (n, 7), meta) at 500 Hz, as the program plays the file: it interpolates, and joints
-    the file does not give hold where they are (here: the file's "centre", wrist at zero)."""
-    t, q, meta = read(path)
-    centre = np.zeros(7)
-    c = np.asarray(meta.get('centre', POSE), float)
-    centre[:len(c)] = c
-    refs = np.tile(centre, (len(t), 1))
-    refs[:, :q.shape[1]] = q
-    if t[1] - t[0] > 0.0021:
-        t5 = np.arange(0.0, t[-1] + 1e-9, 0.002)
-        refs = np.stack([np.interp(t5, t, refs[:, j]) for j in range(7)], 1)
-        t = t5
-    return t, refs, meta
+def excitation(dof, seconds=60.0):
+    """(t, refs (n, dof)) of the program's built-in excitation: J1-J4 on its path, the wrist at zero. The
+    program follows it by velocity control and slows down over the last second; here the position loop does."""
+    t = np.arange(0.0, seconds, 0.002)
+    left = np.clip(seconds - t, 0.0, 1.0)                                # the last second at a falling rate
+    s = np.concatenate([[0.0], np.cumsum(0.5 * (1 - np.cos(np.pi * left[:-1])) * 0.002)])
+    return t, np.array([full(q, dof) for q in builtin_excitation(s)[0]])
 
 
 class Player:
@@ -60,9 +55,10 @@ class Player:
 
     def play(self, path, p=None, chunk=25000):
         """The log of the file (dict: t, q, dq, tau, q_true, and with ft: ft_f, ft_t, ft_a, ft_new).
+        path: a trajectory file, or 'excite' for the built-in excitation's path.
         p: the arm's values (Sim.params()), default the nominal arm."""
         p = self.sim.params() if p is None else p
-        t, refs, _ = references(path)
+        t, refs = excitation(self.sim.arm.dof) if path == 'excite' else references(path, self.sim.arm.dof)[:2]
         st = self.sim.init(p, jnp.asarray(refs[0]))
         parts = []
         for i in range(0, len(refs), chunk):                   # in chunks: a shorter last one compiles again
@@ -76,11 +72,13 @@ class Player:
 
 
 def simulate(arm, path, elastic=False, ft=False, payload=None, tilt=None, gain=None, offset=None):
-    """The log of the file played on the simulated arm. gain (7,): the joints' torque gain in place of
+    """The log of the file played on the simulated arm. gain (dof,): the joints' torque gain in place of
     the arm's; offset (4,): N m added to the J1-J4 offsets."""
     pl = Player(arm, elastic, ft, payload, tilt)
     p = pl.sim.params(fric_scale=None if offset is None else dict(offset_add=pl.sim.arm.offset_add + np.asarray(offset)))
     if gain is not None:
+        if len(gain) != pl.sim.arm.dof:
+            raise SystemExit('--gain needs %d values, one per joint' % pl.sim.arm.dof)
         p = p._replace(gain=jnp.asarray(gain, float))
     return pl.play(path, p)
 
@@ -94,9 +92,15 @@ def main():
     ap.add_argument('--ft', action='store_true')
     ap.add_argument('--payload', type=float, nargs=4, metavar=('KG', 'X', 'Y', 'Z'))
     ap.add_argument('--tilt', type=float, nargs=2, metavar=('GX', 'GY'))
-    ap.add_argument('--gain', type=float, nargs=7)
+    ap.add_argument('--gain', type=float, nargs='+')
     a = ap.parse_args()
     from wam_sim.logs import write_log
+    os.makedirs(os.path.dirname(os.path.abspath(a.log)), exist_ok=True)
+    if a.file == 'excite':
+        log = simulate(a.arm, 'excite', a.elastic, False, a.payload, a.tilt, a.gain)
+        np.savetxt(a.log, np.column_stack([log['t'], log['q'][:, :4], log['tau'][:, :4]])[::2], fmt='%.9g')
+        print('%s: the built-in excitation, %.0f s' % (a.log, log['t'][-1]))
+        return
     f = a.file if os.path.exists(a.file) else os.path.join(out_dir(a.arm), a.file if a.file.endswith('.txt') else a.file + '.txt')
     log = simulate(a.arm, f, a.elastic, a.ft, a.payload, a.tilt, a.gain)
     write_log(a.log, log)

@@ -121,7 +121,7 @@ def main():
         '%s %s' % (k, np.round(np.median([results[t][k]['tau_rms'] for t in results], axis=0), 2)) for k in keys))
     print('median over tests, error gap J1-J4 (mrad): ' + '  '.join(
         '%s %s' % (k, np.round(np.median([results[t][k]['err_rms_mrad'] for t in results], axis=0), 2)) for k in keys))
-    out = os.path.join(ROOT, 'experiments', 'out', a.arm)
+    out = os.path.join(os.environ.get('WAM_SIM_OUT') or os.path.join(ROOT, 'experiments', 'out'), a.arm)
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, 'replay_slow%s%s.json' % ('_elastic' if a.elastic else '', '_stock' if a.stock else '')), 'w') as fh:
         json.dump(results, fh, indent=1)

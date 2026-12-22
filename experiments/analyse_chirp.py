@@ -1,27 +1,26 @@
 """One joint's drive from a chirp run: the response from commanded torque to encoder angle, 1-30 Hz,
 next to the simulator's on the same file, and the joint's spring and damping fitted by re-simulating.
 
-    python experiments/analyse_chirp.py [--arm slax] LOG chirp_j1_hi [--fit]
+    python experiments/analyse_chirp.py [--arm slax] LOG chirp_j1_hi [--fit [--write]]
 
 LOG: the program's log of the run (t q dq tau, all joints, 500 Hz), or a simulated one
-(out/<arm>/sim/*.npz). Run check.py on the file first: it writes the simulator's own logs.
+(out/<arm>/sim/*.npz). The simulator's own logs of the file are check.py's; they are made here if missing.
 
 The reference is known, so the response is taken through it (S_r,tau / S_r,q): the loop's own
 noise does not bias it. It is printed as the inertia the motor seems to carry, tau / (-w^2 q), over
 the joint's inertia in the model. Even a rigid arm is not 1 at every frequency (the other joints
 give under their own position loops, and friction adds its part), so the measure is the distance
 to the simulated responses, not to 1. --fit: the elastic simulator replays the file over a grid of
-this joint's stiffness and damping ratio; the closest response is the estimate. Put it in the arm's
-arm.json ("stiffness", "damping_ratio") once every joint has one.
+this joint's stiffness and damping ratio; the closest response is the estimate. About 4 min a joint.
+--write puts it in the arm's arm.json ("stiffness", "damping_ratio"), unless a rigid drive is as close.
 """
 import argparse
 import os
-import sys
 
 import numpy as np
 import scipy.signal as ss
 
-from common import load_log, out_dir, read
+from common import DAMPINGS, SPRINGS, load_log, out_dir, read, save_drive
 
 FS = 500.0
 
@@ -67,6 +66,7 @@ def main():
     ap.add_argument('name', help='the chirp file played, e.g. chirp_j1_hi')
     ap.add_argument('--arm', default='slax')
     ap.add_argument('--fit', action='store_true')
+    ap.add_argument('--write', action='store_true', help='with --fit: write the estimate into the arm\'s arm.json')
     a = ap.parse_args()
     from wam_sim.sim import unit_joints
     from wam_sim.arm import Arm
@@ -80,8 +80,11 @@ def main():
         n = min(len(q), len(ref))
         return table(*response(q[:n, j], tau[:n, j], ref[:n, j], meta['t0'], meta['t1']), I)
     meas = tab(*load(a.log))
-    if not os.path.exists(os.path.join(out, 'sim', '%s_elastic.npz' % name)):
-        sys.exit('no simulated run of %s: run  python experiments/check.py --arm %s %s.txt  first' % (name, a.arm, name))
+    path = os.path.join(out, name + '.txt')
+    made = os.path.join(out, 'sim', '%s_elastic.npz' % name)
+    if not os.path.exists(made) or os.path.getmtime(made) < os.path.getmtime(path):      # none, or of an older file
+        import check
+        check.check(a.arm, [path])
     sims = {m: tab(*load(os.path.join(out, 'sim', '%s_%s.npz' % (name, m)))) for m in ('rigid', 'elastic')}
     print('%s, J%d: apparent inertia / model inertia (size, phase deg); coherence of the log' % (name, j + 1))
     print('    Hz      log             rigid sim       elastic sim     coh')
@@ -103,11 +106,11 @@ def main():
     p0 = sim.params()
     roll = jax.jit(sim.rollout)
     best = None
-    for K in np.geomspace(500.0, 64000.0, 8):
-        for z in (0.05, 0.15, 0.4, 1.0):
+    for K in SPRINGS:
+        for z in DAMPINGS:
             Ks = np.asarray(p0.stiffness).copy()
             Ks[j] = K
-            zs = np.full(4, sim.arm.damping_ratio)
+            zs = np.array(np.broadcast_to(sim.arm.damping_ratio, (4,)), float)
             zs[j] = z
             Cd = mjcf.drive_damping(Ks, np.asarray(p0.armature[:4]), zs, np.asarray(sim.arm.TM))
             p = p0._replace(stiffness=jnp.asarray(Ks), damping=jnp.asarray(Cd))
@@ -117,6 +120,8 @@ def main():
             if best is None or d < best[0]:
                 best = (d, K, z)
     print('closest: stiffness %.0f N m/rad, damping ratio %.2f (distance %.3f)' % (best[1], best[2], best[0]))
+    if a.write:
+        save_drive(sim.arm, j, best, distance(meas, sims['rigid']), 'analyse_chirp.py')
 
 
 if __name__ == '__main__':

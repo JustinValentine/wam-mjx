@@ -40,13 +40,20 @@ One semidefinite program (`cable_ident/ident.py`, solved with Clarabel):
   carries the wrist and gets no prior;
 - nonnegative element forces keep the friction passive.
 
-The data passes through libbarrett's own signal chain before the fit: its velocity filter, an
-acceleration filter, encoder increments for the elements.
+By default the data passes through libbarrett's own signal chain before the fit: its velocity filter, an
+acceleration filter, encoder increments for the elements. That suits a model that runs inside the
+controller, behind the same filters. For a simulator it makes the inertias too small: the acceleration
+filter lags and loses amplitude. On a simulated 4-DOF arm the inertia seen at J3 and J4 came out 19 and
+31 % low. `--zero-phase` takes the derivatives without delay (9 and 3 % high on the same logs). `wam fit`
+uses it. The fit in `arms/slax` was made without it.
+
+`--cogging` first subtracts the motors' cogging, once `experiments/fit_cogging.py` has measured it.
 
 ## Commands
 
-Run from this folder (`ident/`). The regressor is compiled with the system's C++ compiler and
-Eigen on first use.
+For a new arm use `wam fit myarm` (`arms/README.md`). It checks the logs, runs `fit` below, and gives the
+simulator the result. The commands here run from this folder (`ident/`). The motor ratios come from the arm's
+own configuration.
 
 | Command | What it does |
 | --- | --- |

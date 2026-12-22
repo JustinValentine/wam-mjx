@@ -14,5 +14,6 @@
   "motor_rotor": 9.29e-5,
   "wrist_rotor": [1e-5, 1e-5, 2.3e-6],
   "stiffness": [4000.0, 40000.0, 4000.0, 4000.0],
-  "damping_ratio": 0.1
+  "damping_ratio": 0.1,
+  "drive": "drive.json"
 }

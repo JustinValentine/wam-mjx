@@ -4,19 +4,22 @@ tau1-tau4 for the built-in excitation), read once and cached as .npz in ~/.cache
 A file run with --ft has ten more columns: the wrist sensor's force (3, N), torque (3, N m) and
 accelerometer (3, m/s^2), in the sensor's axes, and a flag, 1 on the cycles with a new reading."""
 import glob
+import hashlib
 import os
 
 import numpy as np
 
-from .arm import ROOT
+from .arm import ARMS, ROOT
 
 CACHE = os.environ.get('WAM_SIM_CACHE', os.path.join(os.path.expanduser('~'), '.cache', 'wam_sim'))
+OUT = os.environ.get('WAM_SIM_OUT', os.path.join(ROOT, 'experiments', 'out'))     # generated trajectories
 
 
 def load_log(path):
     """dict(t, q, dq, tau) of a --trajectory log (all joints); with --ft also ft_f, ft_t, ft_a, ft_new."""
     os.makedirs(CACHE, exist_ok=True)
-    key = os.path.join(CACHE, '%s_%d.npz' % (os.path.basename(path), os.path.getsize(path)))
+    where = hashlib.sha1(os.path.abspath(path).encode()).hexdigest()[:8]              # two arms' logs may share a name
+    key = os.path.join(CACHE, '%s_%s_%d.npz' % (os.path.basename(path), where, os.path.getsize(path)))
     if os.path.exists(key) and os.path.getmtime(key) > os.path.getmtime(path):
         return dict(np.load(key))
     a = np.loadtxt(path)
@@ -42,12 +45,12 @@ def slow_tests(arm='slax', logs=None):
     """[(test, log path, trajectory path)] of the slow friction tests (experiments/make_slow_tests.py):
     every log in `logs` (default arms/<arm>/logs) whose name holds slow_<axis>_<A|B>, paired with the
     file it played, experiments/out/<arm>/slow_<axis>_<A|B>.txt."""
-    logs = logs or os.path.join(ROOT, 'arms', arm, 'logs')
+    logs = logs or os.path.join(ARMS, arm, 'logs')
     out = []
     for f in sorted(glob.glob(os.path.join(logs, '*slow_*.dat'))):
         parts = os.path.basename(f).split('slow_', 1)[1].split('_')
         test = '_'.join(parts[:2])                        # e.g. j1_A
-        ref = os.path.join(ROOT, 'experiments', 'out', arm, 'slow_%s.txt' % test)
+        ref = os.path.join(OUT, arm, 'slow_%s.txt' % test)
         if not os.path.exists(ref):
             raise FileNotFoundError('%s: run experiments/make_slow_tests.py --arm %s first' % (ref, arm))
         out.append((test, f, ref))

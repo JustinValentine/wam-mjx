@@ -3,8 +3,8 @@
     python experiments/fit_cogging.py [--arm slax] [--logs DIR] [--write]
 
 DIR: the slow-test logs (default arms/<arm>/logs; experiments/make_slow_tests.py made the files).
---write: save the harmonics as arms/<arm>/cog_harmonics.json, which the simulator uses when the
-arm's arm.json has "cogging" and "cogging_scale" (1 = as measured).
+--write: save the harmonics as arms/<arm>/cog_harmonics.json, and turn them on in arm.json if they are not
+yet ("cogging", "cogging_scale": 1 = as measured).
 
 The commanded torque along each test axis, on the steady stretches at 3 to 50 mrad/s, is fitted as
     cubic in travel (standing load) + friction by speed and direction (with a slope in travel)
@@ -17,10 +17,11 @@ degenerate: both motors turn at the same rate there, so their terms cannot be to
 import argparse
 import json
 import os
+import re
 
 import numpy as np
 
-import common  # noqa: F401  (puts the repository on the path)
+from common import save     # (common also puts the repository on the path)
 
 K = 12                                                     # harmonics per motor turn
 
@@ -126,11 +127,12 @@ def main():
     from wam_sim.logs import slow_tests
     arm = Arm(a.arm)
     TM = arm.TM
-    tests = {t: (p, r) for t, p, r in slow_tests(a.arm, a.logs)}
+    tests = {t: (p, r) for t, p, r in slow_tests(a.arm, a.logs) if re.fullmatch(r'(j[1-4]|m[23])_[AB]', t)}
     need = ('j1_A', 'j4_A', 'm2_A', 'm3_A')
     missing = [t for t in need if t not in tests]
     if missing:
-        raise SystemExit('missing slow-test logs: %s' % ' '.join(missing))
+        raise SystemExit('missing slow-test logs in %s: %s. Each log\'s name must hold its file\'s, e.g. %s_slow_j1_A.dat'
+                         % (a.logs or os.path.join(arm.dir, 'logs'), ' '.join('slow_' + t for t in missing), a.arm))
     L = {t: load(t, *tests[t], TM) for t in tests}
     H = {}
     for t, m in (('j1_A', 0), ('j4_A', 3)):
@@ -156,6 +158,11 @@ def main():
         path = os.path.join(arm.dir, 'cog_harmonics.json')
         json.dump({str(m): H[m].tolist() for m in H}, open(path, 'w'))
         print('wrote', path)
+        changes = {k: v for k, v in (('cogging', 'cog_harmonics.json'), ('cogging_scale', 1.0)) if k not in arm.spec}
+        if 'cog' in arm.spec.get('ranges', {}):            # [0, 0] of an arm not measured: no cogging in random arms
+            changes['ranges'] = {k: v for k, v in arm.spec['ranges'].items() if k != 'cog'}
+        if changes:
+            save(arm, changes, 'fit_cogging.py', [tests[t][0] for t in need])
 
 
 if __name__ == '__main__':

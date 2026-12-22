@@ -27,11 +27,12 @@ import numpy as np
 from .arm import Arm, RANGES, dh, spatial, from_spatial, ROOT
 
 MESHES = os.path.join(ROOT, 'models', 'meshes')
+FOREARM_START = .073  # m along the last tube axis to the socket in the elbow casting
 MESH = {1: [('shoulder_link_fine', (0, 0, 0), (0, 0, 0))],
         2: [('shoulder_pitch_link_fine', (0, 0, 0), (0, 0, 0))],
         3: [('upper_arm_link_fine', (0, 0, 0), (0, 0, 0))],
         4: [('elbow_link_fine', (0, 0, 0), (0, 0, 0)),
-            ('forearm_link_fine', (-0.045, -0.073, 0), (np.pi / 2, 0, 0))],
+            ('forearm_link_fine', (-0.045, -FOREARM_START, 0), (np.pi / 2, 0, 0))],
         5: [('wrist_yaw_link_fine', (0, 0, 0.3), (0, 0, 0))],
         6: [('wrist_pitch_link_fine', (0, 0, 0), (0, 0, 0))],
         7: [('wrist_palm_link_fine', (0, 0, 0), (0, 0, 0))]}
@@ -76,11 +77,14 @@ def links(arm, unit=None, rotor=None, tool=None):
     motors 1-4 at these values instead of solving for them."""
     from .complete import complete
     unit = arm.unit if unit is None else unit
+    last = [tool_body(arm) if tool is None else tool]
+    if arm.fit is None:                                     # not calibrated: Barrett's catalogue
+        return arm.catalogue[:arm.dof] + last, dict(rotor=arm.rotor / arm.unit)
     c = complete(arm.name, (float(unit),) * 4, rotor=None if rotor is None else tuple(float(r) for r in rotor))
-    wrist = [dict(m=b['m'], c=b['c'], I=b['I']) for b in arm.catalogue[4:7]]
+    wrist = [dict(m=b['m'], c=b['c'], I=b['I']) for b in arm.catalogue[4:arm.dof]]
     # (the completion is of the arm as it was identified, with its calibrated tool; tool: what is on the
     # flange in its place, dict(m, c, I))
-    return list(c['links']) + wrist + [tool_body(arm) if tool is None else tool], c
+    return list(c['links']) + wrist + last, c
 
 
 def pseudo_inertia_min_eig(b):
@@ -106,7 +110,8 @@ DRY = 'solreffriction="%g 1" solimpfriction="0.99 0.99 0.001"'
 def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_visc=(0.0, 0.0, 0.0),
           timestep=0.0005, extra_worldbody='', extra_assets='', meshes=True, tool_extra='',
           elastic=False, stiffness=None, damping_ratio=None, rotor=None, stock=False, tool=None, meshdir=MESHES,
-          tilt=None, payload=None, ft=False, wrist_friction=None, coulomb=False):
+          tilt=None, payload=None, ft=False, wrist_friction=None, coulomb=False,
+          stop=None):
     """The arm's MJCF as a string. Every default comes from arms/<name>/arm.json.
     unit: commanded / real torque (the actuators' gear is 1/unit).
     wrist_rotor, wrist_visc: J5-J7 motors (kg m^2, N m s/rad at the motor), not identified.
@@ -122,6 +127,8 @@ def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_
     meshdir: where the STL files are (written into the MJCF as is).
     tilt: (gx, gy), gravity's horizontal part in the base frame, m/s^2, for a base that is not level
     (default: the arm's "base_tilt", else level). libbarrett's gravity compensation still assumes level.
+    stop: time constant of the joint limits, s (default: MuJoCo's 0.02, which a motor on a spring pushes
+    0.1-0.3 rad past; 0.005 holds within 5 mrad).
     wrist_friction: dict(coulomb=(3,), viscous=(3,), joint=(2,)): motors 5-7, commanded N m and
     N m s/rad at the motor, and the joint side of the J5/J6 cable differential, commanded N m at J5
     and J6 (experiments/analyse_wrist.py; default: the arm's "wrist_friction", else none). The dry
@@ -138,14 +145,15 @@ def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_
     wrist_rotor = arm.wrist_rotor if wrist_rotor is None else wrist_rotor
     stiffness = arm.stiffness if stiffness is None else stiffness
     damping_ratio = arm.damping_ratio if damping_ratio is None else damping_ratio
+    n = arm.dof
     if elastic and rotor is None:
         rotor = (arm.motor_rotor,) * 4
     L, comp = links(arm, unit, rotor, tool)
-    tool_h = TOOL_H if tool is None else tool.get('h', TOOL_H)
+    tool_h = (TOOL_H if arm.spec.get('tool') else 0.01) if tool is None else tool.get('h', TOOL_H)
     rot4 = list(comp['rotor'] if rotor is None else rotor)
     if stock:
         assert not elastic
-        L = [dict(m=b['m'], c=b['c'], I=b['I']) for b in arm.catalogue[:7]] + [L[7]]
+        L = [dict(m=b['m'], c=b['c'], I=b['I']) for b in arm.catalogue[:n]] + [L[n]]
         rot4 = [0.0] * 4
     for i, b in enumerate(L[:4]):
         if pseudo_inertia_min_eig(b) <= 0:
@@ -167,8 +175,11 @@ def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_
              '  <default><joint damping="0" armature="0" frictionloss="0"/>',
              '    <geom contype="0" conaffinity="0" group="1" rgba=".85 .85 .83 1"/></default>',
              '  <asset>']
-    for k in range(1, 8):
-        for mesh, _, _ in MESH[k] if meshes else []:
+    visuals = MESH if meshes else {}
+    if meshes and n == 4:  # The wrist drive housing belongs only on the 7-DOF arm.
+        visuals = {**MESH, 4: [m for m in MESH[4] if m[0] != 'forearm_link_fine']}
+    for k in range(1, n + 1):
+        for mesh, _, _ in visuals.get(k, ()):
             lines.append('    <mesh name="%s" file="%s.stl"/>' % (mesh, mesh))
     if meshes:
         lines.append('    <mesh name="base_link_fine" file="base_link_fine.stl"/>')
@@ -179,7 +190,7 @@ def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_
               '    <body name="base" pos="%s">' % _f(base_pos),
               ('      <geom type="mesh" mesh="base_link_fine" pos="0 0 %g" rgba=".3 .3 .33 1"/>' % -BASE_BELOW) if meshes else '']
     indent = '      '
-    for k in range(1, 8):
+    for k in range(1, n + 1):
         i = k - 1
         Tlink = dh(arm.alpha[i], arm.a[i], arm.d[i])                     # body link<k> -> DH frame k
         body = from_spatial(*spatial(L[i]['m'], L[i]['c'], L[i]['I'], Tlink))
@@ -192,15 +203,22 @@ def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_
         elif k in (5, 6) and not stock and wf.get('joint'):
             dry_j = wf['joint'][k - 5] * arm.gain[k - 1] / unit       # commanded N m at the joint -> real
         loss = ' frictionloss="%.12g" %s' % (dry_j, DRY % (2 * timestep)) if dry_j else ''
-        lines.append(indent + '  <joint name="j%d" axis="0 0 1" range="%s"%s/>' % (k, _f(RANGES[i]), loss))
+        hard = ' solreflimit="%g 1" solimplimit="0.98 0.999 0.001"' % stop if stop else ''
+        lines.append(indent + '  <joint name="j%d" axis="0 0 1" range="%s"%s%s/>' % (k, _f(arm.ranges[i]), hard, loss))
         lines.append(indent + '  ' + _inertial(body))
-        for mesh, pos, rpy in MESH[k] if meshes else []:
+        for mesh, pos, rpy in visuals.get(k, ()):
             lines.append(indent + '  <geom type="mesh" mesh="%s" pos="%s" quat="%s"/>' % (mesh, _f(pos), _f(_euler_quat(rpy))))
-        nxt = 'link%d' % (k + 1) if k < 7 else 'tool'
-        lines.append(indent + '  <body name="%s" pos="%s" quat="%s">' % (nxt, _f([arm.a[i], 0, arm.d[i]]), _f(_quat_rx(arm.alpha[i]))))
+        if meshes and k == n == 4:  # One straight tube from the elbow socket to the flange.
+            origin, axis = Tlink[:3, 3], Tlink[:3, 2]
+            lines.append(indent + '  <geom name="forearm_end" type="cylinder" size=".0425" fromto="%s %s"/>' % (
+                _f(origin + axis * FOREARM_START), _f(origin + axis * arm.toolplate)))
+        nxt, pos = 'link%d' % (k + 1) if k < n else 'tool', np.array([arm.a[i], 0, arm.d[i]])
+        if k == n and arm.toolplate:                                     # a 4-DOF arm's flange is past its last joint
+            pos = pos + dh(arm.alpha[i], 0, 0)[:3, 2] * arm.toolplate
+        lines.append(indent + '  <body name="%s" pos="%s" quat="%s">' % (nxt, _f(pos), _f(_quat_rx(arm.alpha[i]))))
         indent += '  '
-    # the tool body sits at DH frame 7
-    lines.append(indent + '  ' + _inertial(L[7]))
+    # the tool body sits at the flange (DH frame 7)
+    lines.append(indent + '  ' + _inertial(L[n]))
     lines.append(indent + '  <site name="flange" size=".005"/>')
     if ft:
         lines.append(indent + '  <site name="ft" size=".004"/>')
@@ -208,7 +226,7 @@ def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_
         lines.append(tool_extra)                                         # e.g. a cup on the tool
     lines.append(indent + '  <geom name="tool" type="cylinder" size="%g %g" pos="0 0 %g" rgba=".25 .27 .3 1" contype="1" conaffinity="1" group="0"/>'
                  % (TOOL_R, tool_h / 2, tool_h / 2))
-    for k in range(7, 0, -1):
+    for k in range(n, 0, -1):
         indent = indent[:-2]
         lines.append(indent + '  </body>')
     lines.append(indent + '</body>')
@@ -221,20 +239,20 @@ def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_
     lines.append('  </worldbody>')
     # motors as fixed tendons: motor angle = j2mp q; rotor inertia and viscous friction at the motor
     lines.append('  <tendon>')
-    rot = rot4 + list(wrist_rotor)
-    visc = list(arm.motor_visc / unit if not stock else np.zeros(4)) + list(wrist_visc)
+    rot = (rot4 + list(wrist_rotor))[:n]
+    visc = list(arm.motor_visc / unit if not stock else np.zeros(4)) + list(wrist_visc)[:n - 4]
     wrist_friction = arm.wrist_friction if wrist_friction is None else wrist_friction
-    dry = [0.0] * 7                                                      # N m at the motor, real units
-    if wrist_friction and not stock:
+    dry = [0.0] * n                                                      # N m at the motor, real units
+    if wrist_friction and not stock and n > 4:
         visc[4:] = [v / unit for v in wrist_friction.get('viscous', (0, 0, 0))]
         dry[4:] = [c / unit for c in wrist_friction.get('coulomb', (0, 0, 0))]
     if coulomb:
         dry[:4] = list(arm.motor_w.sum(1) / unit)
-    for mo in range(7):
+    for mo in range(n):
         if elastic and mo < 4:
             terms = '<joint joint="r%d" coef="1"/>' % (mo + 1)
         else:
-            terms = ''.join('<joint joint="j%d" coef="%.12g"/>' % (j + 1, arm.j2mp[mo, j]) for j in range(7) if arm.j2mp[mo, j] != 0)
+            terms = ''.join('<joint joint="j%d" coef="%.12g"/>' % (j + 1, arm.j2mp[mo, j]) for j in range(n) if arm.j2mp[mo, j] != 0)
         loss = ' frictionloss="%.12g" %s' % (dry[mo], DRY % (2 * timestep)) if dry[mo] else ''
         lines.append('    <fixed name="m%d" armature="%.12g" damping="%.12g"%s>%s</fixed>' % (mo + 1, rot[mo], visc[mo], loss, terms))
     if elastic:
@@ -249,7 +267,7 @@ def build(name='slax', unit=None, base_pos=(0, 0, 1.0), wrist_rotor=None, wrist_
                          % (j + 1, K[j], C[j], terms, j + 1))
     lines.append('  </tendon>')
     lines.append('  <actuator>')
-    for k in range(1, 8):
+    for k in range(1, n + 1):
         trn = 'tendon="a%d"' % k if elastic and k <= 4 else 'joint="j%d"' % k
         lines.append('    <motor name="tau%d" %s gear="%.12g"/>' % (k, trn, 1.0 / unit))
     lines.append('  </actuator>')

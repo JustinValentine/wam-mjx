@@ -442,6 +442,19 @@ struct Block {
     TrajectoryFile file;
 };
 
+// Whether a log can be written there, asked before the arm moves: afterwards it would be lost.
+static bool canWrite(const std::string &logPath) {
+    const std::string probe = logPath + ".probe";
+    std::ofstream f(probe.c_str());
+    if (!f.is_open()) {
+        printf("Cannot write %s: does its folder exist?\n", logPath.c_str());
+        return false;
+    }
+    f.close();
+    std::remove(probe.c_str());
+    return true;
+}
+
 // The pose a file starts at: joints the file does not give (the wrist, with a J1-J4 file) at zero.
 template <size_t DOF> typename units::JointPositions<DOF>::type startOf(const TrajectoryFile &file) {
     typename units::JointPositions<DOF>::type start(0.0);
@@ -572,7 +585,7 @@ int playTrajectory(ProductManager &pm, systems::Wam<DOF> &wam, std::vector<Block
     for (size_t b = 0; b < blocks.size(); ++b) {
         TrajectoryFile &file = blocks[b].file;
         const std::string &trajPath = blocks[b].trajPath;
-        if (!file.load(trajPath)) {
+        if (!file.load(trajPath) || !canWrite(blocks[b].logPath)) {
             return 1;
         }
         if (file.joints == 7 && DOF != 7) {
@@ -702,6 +715,10 @@ template <size_t DOF> int wam_main(int argc, char **argv, ProductManager &pm, sy
             printf("Could not create directory structure %s\n", dir_path.c_str());
             return 1;
         }
+    }
+
+    if (!canWrite(file_path)) {
+        return 1;
     }
 
     // Initialize temporary binary file for real-time logging

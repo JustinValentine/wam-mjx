@@ -1,7 +1,8 @@
 """Open-loop torque prediction on runs of the built-in Fourier excitation (robot/wam_excitation LOG:
 J1-J4, 250 Hz, the wrist held at zero). The simulator's own model (MuJoCo inverse dynamics of the
 built MJCF, the friction elements run along the logged path, the offsets) against the commanded
-torque, both through a zero-phase 10 Hz low-pass. Score runs the fit did not use (a warm-up run).
+torque, both through a zero-phase 10 Hz low-pass. Score runs the fit did not use
+(wam fit scores the arm's <arm>_excite_check.dat by itself).
 
     python scripts/score_fast.py [--arm slax] RUN.dat ...
 
@@ -26,7 +27,9 @@ FC = 10.0
 
 def load(path):
     a = np.loadtxt(path)
-    return a[:, 0] - a[0, 0], a[:, 1:5], a[:, 5:9]
+    c = a.shape[1] - 1                                     # t q tau of J1-J4, or a file run's t q dq tau of every joint
+    k = 5 if c == 8 else 1 + 2 * ((c - 10 * (c % 3 != 0)) // 3)
+    return a[:, 0] - a[0, 0], a[:, 1:5], a[:, k:k + 4]
 
 
 def smooth(x, fs, fc=FC):

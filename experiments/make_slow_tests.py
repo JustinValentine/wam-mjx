@@ -30,7 +30,7 @@ import os
 
 import numpy as np
 
-from common import POSE, POSE_J2, out_dir, write
+from common import POSE, POSE_J2, need_wrist, out_dir, write
 
 DT = 0.01
 K = 28.25 / 16.8155
@@ -199,6 +199,8 @@ def main():
     a = ap.parse_args()
     from wam_sim.arm import Arm
     arm = Arm(a.arm, now=True)
+    if a.wrist or set(a.axes) & set(WRIST):
+        need_wrist(arm, 'a wrist test (j5 j6 j7 m5 m6)')
     # the position gain the axis is held with (the motor axes: the softer of the differential's two joints)
     kp = {'j%d' % (j + 1): arm.kp[j] for j in range(arm.dof)}
     kp.update(m2=min(arm.kp[1:3]), m3=min(arm.kp[1:3]))

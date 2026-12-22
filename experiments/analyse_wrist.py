@@ -1,6 +1,6 @@
 """Wrist friction from the wrist's slow tests (make_slow_tests.py --wrist: slow_j5_A ... slow_m6_A).
 
-    python experiments/analyse_wrist.py [--arm slax] LOG ...
+    python experiments/analyse_wrist.py [--arm slax] LOG ... [--write]
 
 LOG: the program's logs of the A tests (speed ladders), each with its file's name in its own (e.g.
 myarm_slow_m5_A.dat). Each ladder passes both ways at 3 ... 200 mrad/s. Half the difference of the
@@ -16,7 +16,7 @@ the joints' parts cannot be told apart.
 
 Prints the fit, what it leaves of each log, and the entry for the arm's arm.json:
     "wrist_friction": {"coulomb": [...], "viscous": [...], "joint": [...]}     commanded units
-which the model builder turns into dry and viscous friction on the wrist's motors and joints. That
+(--write puts it there), which the model builder turns into dry and viscous friction on the wrist's motors and joints. That
 is a level, without a cable drive's gradual rise after a reversal: the B tests (starts and
 reversals) are there to measure that rise, for friction elements like those of J1-J4.
 """
@@ -28,7 +28,7 @@ import re
 import numpy as np
 from scipy.optimize import nnls
 
-from common import load_log, out_dir, read
+from common import load_log, need_wrist, out_dir, read, save
 
 
 def passes(log, meta):
@@ -98,7 +98,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('logs', nargs='+')
     ap.add_argument('--arm', default='slax')
+    ap.add_argument('--write', action='store_true', help='write "wrist_friction" into the arm\'s arm.json')
     a = ap.parse_args()
+    from wam_sim.arm import Arm
+    need_wrist(Arm(a.arm), 'the wrist friction')
     out = out_dir(a.arm)
     logs = []
     for path in a.logs:
@@ -122,6 +125,10 @@ def main():
         if not np.isnan(cj).any():
             entry['joint'] = [round(float(x), 4) for x in cj]
         print('arm.json:  "wrist_friction": %s' % json.dumps(entry))
+        if a.write:
+            save(Arm(a.arm), dict(wrist_friction=entry), 'analyse_wrist.py', a.logs)
+    elif a.write:
+        print('nothing written: the friction of all three motors needs the j5, j6 and j7 logs')
 
 
 if __name__ == '__main__':

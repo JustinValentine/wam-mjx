@@ -42,7 +42,7 @@ def test_strict_rigid_body():
     q, dq, ddq = _states()
     dist = complete.distal(arm, mjcf.tool_body(arm))
     delta = np.concatenate([np.concatenate([mjcf_delta(b) for b in c['links'][:3]]), mjcf_delta(c['links'][3]) + dist])
-    expect = regressor.W_rb(q, dq, ddq) @ complete.K_RB @ delta
+    expect = regressor.W_rb(q, dq, ddq) @ np.load(complete.K_RB_FILE) @ delta
     expect += (ddq @ arm.TM.T * c['rotor']) @ arm.TM
     expect += (dq @ arm.TM.T * arm.motor_visc / UNIT) @ arm.TM
     got = _inverse(m, q, dq, ddq)
@@ -69,3 +69,27 @@ def test_against_fit():
 if __name__ == '__main__':
     test_strict_rigid_body()
     test_against_fit()
+
+
+def test_cpp_regressor(tmp_path):
+    """native/regressor_W.h, for a C++ controller, gives what wam_sim/regressor.py gives."""
+    import os
+    import shutil
+    import subprocess
+
+    import pytest
+    if not shutil.which('c++'):
+        pytest.skip('no C++ compiler')
+    src = tmp_path / 'w.cpp'
+    src.write_text('#include "%s"\n#include <cstdio>\nint main() { double x[12], W[120]; while (true) {\n'
+                   'for (double &v : x) if (scanf("%%lf", &v) != 1) return 0;\n'
+                   'calculate_W(x, x + 4, x + 8, W); for (double v : W) printf("%%.17g ", v); } }\n'
+                   % os.path.join(os.path.dirname(os.path.abspath(regressor.__file__)), 'native', 'regressor_W.h'))
+    subprocess.run(['c++', '-O2', '-std=c++14', str(src), '-o', str(tmp_path / 'w')], check=True)
+    x = np.random.default_rng(3).normal(0, [1.0] * 4 + [1.5] * 4 + [6.0] * 4, (200, 12))
+    out = subprocess.run([str(tmp_path / 'w')], input='\n'.join(' '.join('%.17g' % v for v in row) for row in x), capture_output=True, text=True, check=True)
+    W = np.array(out.stdout.split(), float).reshape(200, 4, 30)
+    fv, fc = [1, 10, 19, 28], [2, 11, 20, 29]
+    rb = [c for c in range(30) if c not in fv + fc]
+    assert np.abs(W[:, :, rb] - regressor.W_rb(x[:, :4], x[:, 4:8], x[:, 8:])).max() < 1e-11
+    assert np.allclose(W[:, range(4), fv], x[:, 4:8]) and np.allclose(W[:, range(4), fc], np.tanh(100 * x[:, 4:8]))

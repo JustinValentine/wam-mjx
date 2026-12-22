@@ -24,7 +24,7 @@ import os
 
 import numpy as np
 
-from common import EXC_PERIOD, builtin_excitation, out_dir, write
+from common import EXC_PERIOD, builtin_excitation, need_wrist, out_dir, write
 
 RAMP = 3.0        # s to reach the tour's speed
 PAUSE = 2.0       # s at rest before turning back
@@ -66,6 +66,9 @@ def main():
     ap.add_argument('--slow', type=float, default=12.0, help='how many times slower than the excitation (default 12)')
     ap.add_argument('--wrist', action='store_true', help='move J5-J7 too (a 7-joint file)')
     a = ap.parse_args()
+    if a.wrist:
+        from wam_sim.arm import Arm
+        need_wrist(Arm(a.arm), 'make_tour.py --wrist')
     t, s, wins = schedule(a.slow)
     q = path(s, a.wrist)
     dq = np.gradient(q, t, axis=0)
